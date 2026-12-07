@@ -5,6 +5,8 @@ import grok_connect.connectors_info.DataConnection;
 import grok_connect.connectors_info.DbCredentials;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import serialization.DataFrame;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -14,6 +16,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 class DatabricksProviderTest {
@@ -93,5 +96,145 @@ class DatabricksProviderTest {
                 "sales orders_customer_fk orders.customer_id -> customers.customer_id",
                 "sales shipments_line_fk shipments.line_no -> order_lines.line_no",
                 "sales shipments_line_fk shipments.order_id -> order_lines.order_id"), foreignKeys(null));
+    }
+
+    // information_schema.tables and .columns as Unity Catalog stores them (names lower-case), plus a schema stored in
+    // mixed case, as a federated catalog might: the schema filter compares the stored name lower-cased
+    private static final String[] INFO_SCHEMA_VIEWS = {
+            "CREATE TABLE tables (table_catalog TEXT, table_schema TEXT, table_name TEXT, table_type TEXT)",
+            "CREATE TABLE columns (table_catalog TEXT, table_schema TEXT, table_name TEXT, column_name TEXT, " +
+                    "data_type TEXT, ordinal_position INTEGER)",
+            "INSERT INTO tables VALUES ('main', 'sales', 'orders', 'MANAGED')",
+            "INSERT INTO tables VALUES ('main', 'sales', 'orders_v', 'VIEW')",
+            "INSERT INTO tables VALUES ('main', 'crm', 'orders', 'MANAGED')",
+            "INSERT INTO tables VALUES ('other', 'sales', 'orders', 'MANAGED')",
+            "INSERT INTO tables VALUES ('fed', 'Sales', 'Orders', 'FOREIGN')",
+            "INSERT INTO columns VALUES ('main', 'sales', 'orders', 'id', 'INT', 1)",
+            "INSERT INTO columns VALUES ('main', 'sales', 'orders', 'amount', 'DECIMAL(10,2)', 2)",
+            "INSERT INTO columns VALUES ('main', 'sales', 'orders_v', 'id', 'INT', 1)",
+            "INSERT INTO columns VALUES ('main', 'crm', 'orders', 'name', 'STRING', 1)",
+            "INSERT INTO columns VALUES ('other', 'sales', 'orders', 'other_id', 'INT', 1)",
+            "INSERT INTO columns VALUES ('fed', 'Sales', 'Orders', 'Id', 'INT', 1)",
+    };
+
+    // DatabricksProvider.getSchema's information_schema query, run in SQLite: catalog.schema.table.column is_view
+    private static List<String> schema(String catalog, String schema, String table) throws SQLException, ClassNotFoundException {
+        Class.forName("org.sqlite.JDBC");
+        try (Connection db = DriverManager.getConnection("jdbc:sqlite::memory:")) {
+            try (Statement st = db.createStatement()) {
+                for (String sql : INFO_SCHEMA_VIEWS)
+                    st.executeUpdate(sql);
+            }
+            DataFrame df = new DatabricksProvider().tryGetSchemaWithCatalogColumn(db, "main", catalog, schema, table, true);
+            Assertions.assertNotNull(df);
+            List<String> rows = new ArrayList<>();
+            for (int i = 0; i < df.rowCount; i++)
+                rows.add(df.getColumn(0).get(i) + "." + df.getColumn(1).get(i) + "." + df.getColumn(2).get(i) + "."
+                        + df.getColumn(3).get(i) + " " + df.getColumn(5).get(i));
+            return rows;
+        }
+    }
+
+    @Test
+    void schemaGivenInAnyCaseFindsTheLowerCaseSchema() throws SQLException, ClassNotFoundException {
+        List<String> expected = Arrays.asList("main.sales.orders.id 0", "main.sales.orders.amount 0", "main.sales.orders_v.id 1");
+        Assertions.assertEquals(expected, schema("main", "sales", null));
+        Assertions.assertEquals(expected, schema("main", "Sales", null));
+        Assertions.assertEquals(expected, schema("main", "SALES", null));
+    }
+
+    @Test
+    void schemaStoredInMixedCaseIsStillFound() throws SQLException, ClassNotFoundException {
+        Assertions.assertEquals(Collections.singletonList("fed.Sales.Orders.Id 0"), schema("fed", "Sales", null));
+        Assertions.assertEquals(Collections.singletonList("fed.Sales.Orders.Id 0"), schema("fed", "sales", null));
+        Assertions.assertEquals(Collections.emptyList(), schema("main", "nowhere", null));
+    }
+
+    @Test
+    void schemaJoinsColumnsOfTheSameCatalogSchemaAndTable() throws SQLException, ClassNotFoundException {
+        Assertions.assertEquals(Arrays.asList("main.crm.orders.name 0", "main.sales.orders.id 0", "main.sales.orders.amount 0"),
+                schema("main", null, "orders"));
+        Assertions.assertEquals(Arrays.asList("main.sales.orders.id 0", "main.sales.orders.amount 0"),
+                schema("main", "sales", "orders"));
+        Assertions.assertEquals(Collections.emptyList(), schema("main", "sales", "ORDERS"), "table names stay case-sensitive");
+    }
+
+    private static DataConnection connection(String token, String httpPath, String catalog) {
+        DataConnection conn = new DataConnection();
+        conn.credentials = new Credentials();
+        conn.parameters.put("workspaceURL", "dbc-1.cloud.databricks.com");
+        conn.parameters.put("httpPath", httpPath);
+        conn.parameters.put(DbCredentials.DB, catalog);
+        conn.credentials.parameters.put("token", token);
+        return conn;
+    }
+
+    private static DataConnection connection() {
+        return connection("a", "/sql/1.0/warehouses/w1", "main");
+    }
+
+    // SHOW CATALOGS lists the given catalogs; every other probe fails
+    private static Connection catalogs(String... names) throws SQLException {
+        Connection db = Mockito.mock(Connection.class);
+        Statement st = Mockito.mock(Statement.class);
+        Mockito.when(db.createStatement()).thenReturn(st);
+        Mockito.when(st.executeQuery(Mockito.anyString())).thenThrow(new SQLException("[INSUFFICIENT_PERMISSIONS]"));
+        if (names.length > 0)
+            Mockito.doAnswer(call -> catalogRows(names)).when(st).executeQuery("SHOW CATALOGS");
+        return db;
+    }
+
+    private static ResultSet catalogRows(String... names) throws SQLException {
+        ResultSet rs = Mockito.mock(ResultSet.class);
+        int[] row = {-1};
+        Mockito.when(rs.next()).thenAnswer(i -> ++row[0] < names.length);
+        Mockito.when(rs.getString(1)).thenAnswer(i -> names[row[0]]);
+        return rs;
+    }
+
+    @Test
+    void unityCatalogIsDetectedOncePerConnection() throws SQLException {
+        DatabricksProvider provider = new DatabricksProvider();
+        Connection db = catalogs("main", "system");
+        Assertions.assertEquals(Boolean.TRUE, provider.isUnityCatalog(connection(), db));
+        Assertions.assertEquals(Boolean.TRUE, provider.isUnityCatalog(connection(), db));
+        Mockito.verify(db, Mockito.times(1)).createStatement();
+
+        DataConnection[] others = {connection("b", "/sql/1.0/warehouses/w1", "main"),
+                connection("a", "/sql/1.0/warehouses/w2", "main"), connection("a", "/sql/1.0/warehouses/w1", "dev")};
+        for (DataConnection other : others) {
+            Connection probed = catalogs("system");
+            Assertions.assertEquals(Boolean.TRUE, provider.isUnityCatalog(other, probed));
+            Mockito.verify(probed, Mockito.times(1)).createStatement();
+        }
+    }
+
+    @Test
+    void schemaOfTheConnectionDoesNotChangeTheCacheEntry() throws SQLException {
+        DatabricksProvider provider = new DatabricksProvider();
+        Connection db = catalogs("system");
+        for (String schema : new String[] {null, "sales", "Sales", "crm"}) {
+            DataConnection conn = connection();
+            if (schema != null)
+                conn.parameters.put(DbCredentials.SCHEMA, schema);
+            Assertions.assertEquals(Boolean.TRUE, provider.isUnityCatalog(conn, db));
+        }
+        Mockito.verify(db, Mockito.times(1)).createStatement();
+    }
+
+    @Test
+    void legacyAndInconclusiveAnswersAreDetectedEachTime() throws SQLException {
+        DatabricksProvider provider = new DatabricksProvider();
+        Connection legacy = catalogs("hive_metastore");
+        Assertions.assertEquals(Boolean.FALSE, provider.isUnityCatalog(connection(), legacy));
+        Assertions.assertEquals(Boolean.FALSE, provider.isUnityCatalog(connection(), legacy));
+        Mockito.verify(legacy, Mockito.times(2)).createStatement();
+
+        Connection failing = catalogs();
+        Assertions.assertNull(provider.isUnityCatalog(connection(), failing));
+        Assertions.assertNull(provider.isUnityCatalog(connection(), failing));
+        Mockito.verify(failing, Mockito.times(6)).createStatement();
+
+        Assertions.assertEquals(Boolean.TRUE, provider.isUnityCatalog(connection(), catalogs("system")));
     }
 }

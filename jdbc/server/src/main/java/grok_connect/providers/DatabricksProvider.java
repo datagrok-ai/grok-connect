@@ -11,6 +11,9 @@ import serialization.IntColumn;
 import serialization.StringColumn;
 import serialization.Types;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.*;
 import java.util.*;
 
@@ -35,6 +38,17 @@ public class DatabricksProvider extends JdbcDataProvider {
     // databricks-cli and Terraform Databricks provider hardcode.
     private static final String AZURE_DATABRICKS_APP_ID =
             "2ff814a6-3304-4ab8-85cb-cd0e6f879c1d";
+
+    private static final int UNITY_CATALOG_CACHE_SIZE = 256;
+    // Connections (see unityCatalogCacheKey) known to be on Unity Catalog: the probes cost up to three round trips
+    // per browse. Only that answer is kept, as a workspace does not go back to the legacy metastore.
+    private final Set<String> unityCatalogConnections = Collections.synchronizedSet(Collections.newSetFromMap(
+            new LinkedHashMap<String, Boolean>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                    return size() > UNITY_CATALOG_CACHE_SIZE;
+                }
+            }));
 
     public DatabricksProvider() {
         driverClassName = "com.databricks.client.jdbc.Driver";
@@ -145,6 +159,16 @@ public class DatabricksProvider extends JdbcDataProvider {
 
     @Override
     public String getConnectionStringImpl(DataConnection conn) {
+        String workspaceUrl = getWorkspaceHost(conn);
+        String schema = conn.get(DbCredentials.SCHEMA);
+        String url = "jdbc:databricks://" + workspaceUrl + ":443/" + (GrokConnectUtil.isEmpty(schema) ? descriptor.defaultSchema : schema);
+        String httpPath = conn.get("httpPath");
+        if (GrokConnectUtil.isNotEmpty(httpPath))
+            url += ";httpPath=" + httpPath + ";";
+        return url;
+    }
+
+    private static String getWorkspaceHost(DataConnection conn) {
         String workspaceUrl = conn.get("workspaceURL");
         if (GrokConnectUtil.isNotEmpty(workspaceUrl)) {
             workspaceUrl = workspaceUrl.replaceFirst("(?i)^https?://", "");
@@ -155,12 +179,7 @@ public class DatabricksProvider extends JdbcDataProvider {
             if (colonIndex != -1)
                 workspaceUrl = workspaceUrl.substring(0, colonIndex);
         }
-        String schema = conn.get(DbCredentials.SCHEMA);
-        String url = "jdbc:databricks://" + workspaceUrl + ":443/" + (GrokConnectUtil.isEmpty(schema) ? descriptor.defaultSchema : schema);
-        String httpPath = conn.get("httpPath");
-        if (GrokConnectUtil.isNotEmpty(httpPath))
-            url += ";httpPath=" + httpPath + ";";
-        return url;
+        return workspaceUrl;
     }
 
     @Override
@@ -173,7 +192,7 @@ public class DatabricksProvider extends JdbcDataProvider {
                     DataFrame.fromColumns(new StringColumn("table_schema"));
 
             String catalog = getCatalog(connection, db);
-            String infoSchemaPath = getInfoSchemaPath(db, catalog);
+            String infoSchemaPath = getInfoSchemaPath(connection, db, catalog);
 
             SQLException primaryError;
             try {
@@ -259,8 +278,8 @@ public class DatabricksProvider extends JdbcDataProvider {
         return result;
     }
 
-    private String getInfoSchemaPath(Connection db, String catalog) throws SQLException {
-        Boolean isUnity = isUnityCatalog(db);
+    private String getInfoSchemaPath(DataConnection connection, Connection db, String catalog) {
+        Boolean isUnity = isUnityCatalog(connection, db);
         if (isUnity == null) {
             // Detection inconclusive - try Unity Catalog path first if catalog available, will fallback if it fails
             if (GrokConnectUtil.isNotEmpty(catalog))
@@ -279,7 +298,7 @@ public class DatabricksProvider extends JdbcDataProvider {
         try (Connection db = getConnection(connection)) {
 
             String catalog = getCatalog(connection, db);
-            String infoSchemaPath = getInfoSchemaPath(db, catalog);
+            String infoSchemaPath = getInfoSchemaPath(connection, db, catalog);
 
             // Try primary path
             DataFrame result = tryGetSchemaWithPath(db, infoSchemaPath, catalog, schema, table);
@@ -326,8 +345,8 @@ public class DatabricksProvider extends JdbcDataProvider {
         return tryGetSchemaWithCatalogColumn(db, infoSchemaPath, catalog, schema, table, false);
     }
 
-    private DataFrame tryGetSchemaWithCatalogColumn(Connection db, String infoSchemaPath, String catalog,
-                                                    String schema, String table, boolean useCatalogColumn) {
+    DataFrame tryGetSchemaWithCatalogColumn(Connection db, String infoSchemaPath, String catalog,
+                                            String schema, String table, boolean useCatalogColumn) {
         DataFrame result = DataFrame.fromColumns(
                 new StringColumn("table_catalog"),
                 new StringColumn("table_schema"),
@@ -337,43 +356,10 @@ public class DatabricksProvider extends JdbcDataProvider {
                 new IntColumn("is_view")
         );
 
-        StringBuilder sql = new StringBuilder();
-        sql.append("SELECT ");
-        if (useCatalogColumn)
-            sql.append("t.table_catalog, ");
-        sql.append("t.table_schema, t.table_name, c.column_name, c.data_type, ")
-           .append("CASE WHEN t.table_type = 'VIEW' THEN 1 ELSE 0 END AS is_view ")
-           .append("FROM ").append(infoSchemaPath).append(".tables t ")
-           .append("LEFT JOIN ").append(infoSchemaPath).append(".columns c ")
-           .append("  ON LOWER(t.table_schema) = LOWER(c.table_schema) ")
-           .append(" AND LOWER(t.table_name) = LOWER(c.table_name) ");
-        if (useCatalogColumn)
-            sql.append(" AND LOWER(t.table_catalog) = LOWER(c.table_catalog) ");
-
-        sql.append("WHERE 1=1 ");
-
-        // Filter by catalog only if column exists and catalog is provided
-        if (useCatalogColumn && GrokConnectUtil.isNotEmpty(catalog))
-            sql.append("AND t.table_catalog = ? ");
-
-        if (GrokConnectUtil.isNotEmpty(schema))
-            sql.append("AND LOWER(t.table_schema) = LOWER(?) ");
-
-        if (GrokConnectUtil.isNotEmpty(table))
-            sql.append("AND t.table_name = ? ");
-
-        sql.append("ORDER BY t.table_schema, t.table_name, c.ordinal_position");
-
-        try (PreparedStatement ps = db.prepareStatement(sql.toString())) {
-            int idx = 1;
-            if (useCatalogColumn && GrokConnectUtil.isNotEmpty(catalog))
-                ps.setString(idx++, catalog);
-
-            if (GrokConnectUtil.isNotEmpty(schema))
-                ps.setString(idx++, schema);
-
-            if (GrokConnectUtil.isNotEmpty(table))
-                ps.setString(idx, table);
+        try (PreparedStatement ps = db.prepareStatement(getSchemaSql(infoSchemaPath, useCatalogColumn, catalog, schema, table))) {
+            List<String> params = getSchemaParams(useCatalogColumn, catalog, schema, table);
+            for (int i = 0; i < params.size(); i++)
+                ps.setString(i + 1, params.get(i));
 
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -393,6 +379,53 @@ public class DatabricksProvider extends JdbcDataProvider {
                     infoSchemaPath, useCatalogColumn, e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * Tables and their columns. The join compares the two views' names as they are (both come from one
+     * information_schema, in one case), so a filter on t can be inferred for c as well. The schema matches in any
+     * case, as before: LOWER() of the stored name against the parameter, lower-cased in {@link #getSchemaParams}.
+     */
+    static String getSchemaSql(String infoSchemaPath, boolean useCatalogColumn, String catalog, String schema, String table) {
+        StringBuilder sql = new StringBuilder();
+        sql.append("SELECT ");
+        if (useCatalogColumn)
+            sql.append("t.table_catalog, ");
+        sql.append("t.table_schema, t.table_name, c.column_name, c.data_type, ")
+           .append("CASE WHEN t.table_type = 'VIEW' THEN 1 ELSE 0 END AS is_view ")
+           .append("FROM ").append(infoSchemaPath).append(".tables t ")
+           .append("LEFT JOIN ").append(infoSchemaPath).append(".columns c ")
+           .append("  ON t.table_schema = c.table_schema ")
+           .append(" AND t.table_name = c.table_name ");
+        if (useCatalogColumn)
+            sql.append(" AND t.table_catalog = c.table_catalog ");
+
+        sql.append("WHERE 1=1 ");
+
+        // Filter by catalog only if column exists and catalog is provided
+        if (useCatalogColumn && GrokConnectUtil.isNotEmpty(catalog))
+            sql.append("AND t.table_catalog = ? ");
+
+        if (GrokConnectUtil.isNotEmpty(schema))
+            sql.append("AND LOWER(t.table_schema) = ? ");
+
+        if (GrokConnectUtil.isNotEmpty(table))
+            sql.append("AND t.table_name = ? ");
+
+        sql.append("ORDER BY t.table_schema, t.table_name, c.ordinal_position");
+        return sql.toString();
+    }
+
+    /** Parameters of {@link #getSchemaSql}, in order; the schema lower-cased. */
+    static List<String> getSchemaParams(boolean useCatalogColumn, String catalog, String schema, String table) {
+        List<String> params = new ArrayList<>();
+        if (useCatalogColumn && GrokConnectUtil.isNotEmpty(catalog))
+            params.add(catalog);
+        if (GrokConnectUtil.isNotEmpty(schema))
+            params.add(schema.toLowerCase(Locale.ROOT));
+        if (GrokConnectUtil.isNotEmpty(table))
+            params.add(table);
+        return params;
     }
 
     private DataFrame getSchemaViaShowTables(Connection db, String catalog, String schema, String table)
@@ -470,11 +503,37 @@ public class DatabricksProvider extends JdbcDataProvider {
         return catalog;
     }
 
+    /** {@link #detectUnityCatalog}; a Unity Catalog answer is kept per connection, any other is detected each time. */
+    Boolean isUnityCatalog(DataConnection connection, Connection db) {
+        String key = unityCatalogCacheKey(connection);
+        if (unityCatalogConnections.contains(key))
+            return true;
+        Boolean detected = detectUnityCatalog(db);
+        if (Boolean.TRUE.equals(detected))
+            unityCatalogConnections.add(key);
+        return detected;
+    }
+
+    // What decides the answer, without keeping secrets: the workspace and warehouse (host, httpPath), and the
+    // properties, which carry the catalog (ConnCatalog) and the identity (auth method, token or client id/secret).
+    // Not the schema of the URL: each schema would be another entry. A custom connection string is used whole.
+    private String unityCatalogCacheKey(DataConnection connection) {
+        String target = connection.hasCustomConnectionString() ? getConnectionString(connection)
+                : getWorkspaceHost(connection) + "|" + connection.get("httpPath");
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest((target + "|" + getProperties(connection)).getBytes(StandardCharsets.UTF_8));
+            return Base64.getEncoder().encodeToString(hash);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /**
      * Detects if the connection uses Unity Catalog.
      * @return true if Unity Catalog, false if legacy Hive metastore, null if detection is inconclusive
      */
-    private Boolean isUnityCatalog(Connection db) {
+    private Boolean detectUnityCatalog(Connection db) {
         // Method 1: Check SHOW CATALOGS - Unity Catalog has multiple catalogs or 'system' catalog
         try (Statement st = db.createStatement();
              ResultSet rs = st.executeQuery("SHOW CATALOGS")) {
@@ -624,7 +683,7 @@ public class DatabricksProvider extends JdbcDataProvider {
     @Override
     public String getCommentsQuery(DataConnection connection) throws GrokConnectException {
         try (Connection conn = getConnection(connection)) {
-            Boolean isUnity = isUnityCatalog(conn);
+            Boolean isUnity = isUnityCatalog(connection, conn);
             if (Boolean.FALSE.equals(isUnity))
                 throw new GrokConnectException("Cannot get comments for legacy metastore");
             // If isUnity is true or null (inconclusive), proceed - query will fail naturally if not Unity
