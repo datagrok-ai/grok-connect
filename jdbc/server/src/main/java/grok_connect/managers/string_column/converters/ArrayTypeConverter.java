@@ -10,6 +10,8 @@ public class ArrayTypeConverter implements Converter<String> {
     }
 
     private String getStringArrayRepresentation(Object array) {
+        if (array instanceof byte[])
+            return getByteArrayRepresentation((byte[]) array);
         int length = Array.getLength(array);
         StringBuilder builder = new StringBuilder("[");
         for (int i = 0; i < length; i++) {
@@ -25,5 +27,17 @@ public class ArrayTypeConverter implements Converter<String> {
         }
         builder.append("]");
         return builder.toString();
+    }
+
+    // Same text as the reflective path, without its per-byte Array.get and throwaway String from append(Object).
+    private static String getByteArrayRepresentation(byte[] bytes) {
+        StringBuilder builder = new StringBuilder((int) Math.min(2 + 5L * bytes.length, Integer.MAX_VALUE - 8));
+        builder.append('[');
+        for (int i = 0; i < bytes.length; i++) {
+            if (i != 0)
+                builder.append(", ");
+            builder.append(bytes[i]);
+        }
+        return builder.append(']').toString();
     }
 }
