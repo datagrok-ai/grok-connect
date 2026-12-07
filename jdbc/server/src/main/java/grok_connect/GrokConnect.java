@@ -39,6 +39,7 @@ import javax.servlet.ServletOutputStream;
 import javax.ws.rs.core.MediaType;
 
 import grok_connect.handlers.QueryHandler;
+import grok_connect.handlers.SessionHandler;
 import spark.Response;
 
 public class GrokConnect {
@@ -72,6 +73,7 @@ public class GrokConnect {
         PARENT_LOGGER.info("grok_connect with Hikari pool");
         PARENT_LOGGER.info("grok_connect: Running on {}", listenPort);
         PARENT_LOGGER.info("grok_connect: Connectors: {}", providerManager.getAllProvidersTypes());
+        SessionHandler.logPipelineFetch();
     }
 
     public static <T> CompletableFuture<T> submitPoolTask(Supplier<T> task) {

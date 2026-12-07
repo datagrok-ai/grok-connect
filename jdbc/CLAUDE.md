@@ -293,11 +293,12 @@ HTTP Response ← Binary Serialization ← DataFrame ← Column Managers
 ### Streaming pipeline (`/query_socket`, `SessionHandler`)
 
 `QUERY` → `QueryManager` → chunk 1 is read and serialized on the WebSocket thread and, with the
-pipeline on (`PIPELINE`, see Runtime flags), `fetch(2)` = `getSubDF(2, bytesPerRow)` is submitted
-to the pool right away (`GrokConnect.submitPoolTask` via `async`, MDC context propagated). Two
-stages then run while chunk k is in flight: on `DATAFRAME PART SIZE RECEIVED` for chunk k the WS
-thread chains `serialize(k+1)` onto the pending fetch (`fetchFuture.thenCompose`) and, unless that
-fetch came back empty, `fetch(k+2)` after it, then sends chunk k's bytes; `serialize` =
+pipeline on (`PIPELINE`, by default only with more than one processor, see Runtime flags),
+`fetch(2)` = `getSubDF(2, bytesPerRow)` is submitted to the pool right away
+(`GrokConnect.submitPoolTask` via `async`, MDC context propagated). Two stages then run while
+chunk k is in flight: on `DATAFRAME PART SIZE RECEIVED` for chunk k the WS thread chains
+`serialize(k+1)` onto the pending fetch (`fetchFuture.thenCompose`) and, unless that fetch came
+back empty, `fetch(k+2)` after it, then sends chunk k's bytes; `serialize` =
 `DataFrame.toBlob().toByteArray()` → `reportSerialized` → optional gzip → `Frame{bytes, gzipped,
 rowCount}`. On `PART OK` the WS thread joins the serialize future and announces
 `DATAFRAME PART SIZE: <n> [gzip=true]`; a non-`PART OK` reply re-announces the same frame once
@@ -345,15 +346,21 @@ on the non-streaming `/query` path):
 
 ### Runtime flags (JVM system properties)
 
-| Property                                | Default | Effect when `false`                                                                                                              |
-|-----------------------------------------|---------|----------------------------------------------------------------------------------------------------------------------------------|
-| `grok.connect.advancedEncoders`         | `true`  | `IntColumn` writes `int:raw` (id 1) only — also string category indices, the bigint int mode and, in effect, datetime components |
-| `grok.connect.dateTimeComponentEncoder` | `true`  | `DateTimeColumn` writes `dateTime:microseconds` (id 3) only                                                                      |
-| `grok.connect.pipelineFetch`            | `true`  | one pool task per chunk does fetch + serialize instead of the two-stage pipeline (same bytes on the wire)                        |
-| `grok.connect.writerLevel`              | `1`     | `2` also writes `int:bitPacked` (5), `int:delta` (6) and `string:tokens` (4), which only Datagrok 1.28+ reads                   |
+| Property                                | Default          | Effect when `false`                                                                                                              |
+|-----------------------------------------|------------------|----------------------------------------------------------------------------------------------------------------------------------|
+| `grok.connect.advancedEncoders`         | `true`           | `IntColumn` writes `int:raw` (id 1) only — also string category indices, the bigint int mode and, in effect, datetime components |
+| `grok.connect.dateTimeComponentEncoder` | `true`           | `DateTimeColumn` writes `dateTime:microseconds` (id 3) only                                                                      |
+| `grok.connect.pipelineFetch`            | `true` if >1 CPU | one pool task per chunk does fetch + serialize instead of the two-stage pipeline (same bytes on the wire)                        |
+| `grok.connect.writerLevel`              | `1`              | `2` also writes `int:bitPacked` (5), `int:delta` (6) and `string:tokens` (4), which only Datagrok 1.28+ reads                   |
 
 The encoder flags exist to roll a stand back to the pre-optimization wire bytes without a rebuild.
-`pipelineFetch` changes only task scheduling, never the bytes.
+`pipelineFetch` changes only task scheduling, never the bytes. Unset, it is on only with more than
+one processor: on one, the pipeline measured no faster (even with a 50 ms round trip to the
+database) and held more heap and GC; on more, it overlaps fetch with serialize. The processor count
+is `availableProcessors()`: in a container, the CPU limit rounded up (1.5 → 2, so on); a pod with
+no CPU limit sees the node's cores; CPU requests are ignored; `-XX:ActiveProcessorCount` overrides
+it. Set the property to force a choice. The decision and its inputs are logged once at startup
+(`Fetch pipeline on|off (N processors, grok.connect.pipelineFetch=...)`).
 
 ## Directory Structure
 
