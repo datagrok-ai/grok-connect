@@ -16,6 +16,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.*;
 import java.util.*;
+import java.util.regex.Pattern;
 
 @SuppressWarnings({"SqlDialectInspection", "SqlNoDataSourceInspection"})
 public class DatabricksProvider extends JdbcDataProvider {
@@ -38,6 +39,10 @@ public class DatabricksProvider extends JdbcDataProvider {
     // databricks-cli and Terraform Databricks provider hardcode.
     private static final String AZURE_DATABRICKS_APP_ID =
             "2ff814a6-3304-4ab8-85cb-cd0e6f879c1d";
+
+    private static final String DOWNLOAD_THREADS = "MaxResultFileDownloadThreads";
+    private static final String DEFAULT_DOWNLOAD_THREADS = "10";
+    private static final Pattern DOWNLOAD_THREADS_IN_URL = Pattern.compile("(?i)[;?&/]\\s*" + DOWNLOAD_THREADS + "\\s*=");
 
     private static final int UNITY_CATALOG_CACHE_SIZE = 256;
     // Connections (see unityCatalogCacheKey) known to be on Unity Catalog: the probes cost up to three round trips
@@ -153,6 +158,10 @@ public class DatabricksProvider extends JdbcDataProvider {
             properties.setProperty(DbCredentials.UID, "token");
             setIfNotNull(properties, DbCredentials.PWD, token);
         }
+
+        String url = getConnectionString(conn);
+        if (url == null || !DOWNLOAD_THREADS_IN_URL.matcher(url).find())
+            properties.setProperty(DOWNLOAD_THREADS, DEFAULT_DOWNLOAD_THREADS);
 
         return properties;
     }

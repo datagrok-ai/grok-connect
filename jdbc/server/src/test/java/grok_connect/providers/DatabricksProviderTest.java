@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Properties;
 
 class DatabricksProviderTest {
     @Test
@@ -30,6 +31,45 @@ class DatabricksProviderTest {
         conn.parameters.put(DbCredentials.SCHEMA, "sales");
         Assertions.assertTrue(provider.getConnectionStringImpl(conn).endsWith(":443/sales"));
         Assertions.assertNull(provider.getProperties(conn).getProperty("ConnSchema"));
+    }
+
+    private static Properties properties(String httpPath, String connString) {
+        DataConnection conn = new DataConnection();
+        conn.credentials = new Credentials();
+        conn.parameters.put("workspaceURL", "dbc-1.cloud.databricks.com");
+        conn.parameters.put("httpPath", httpPath);
+        if (connString != null)
+            conn.parameters.put(DbCredentials.CONNECTION_STRING, connString);
+        conn.parameters.put(DbCredentials.DB, "main");
+        conn.credentials.parameters.put("token", "t");
+        return new DatabricksProvider().getProperties(conn);
+    }
+
+    @Test
+    void resultFileDownloadThreadsDefaultTo10() {
+        Properties props = properties("/sql/1.0/warehouses/w1", null);
+        Assertions.assertEquals("10", props.getProperty("MaxResultFileDownloadThreads"));
+        props.remove("MaxResultFileDownloadThreads");
+        Properties expected = new Properties();
+        expected.setProperty("SSL", "1");
+        expected.setProperty("ConnCatalog", "main");
+        expected.setProperty("AuthMech", "3");
+        expected.setProperty(DbCredentials.UID, "token");
+        expected.setProperty(DbCredentials.PWD, "t");
+        Assertions.assertEquals(expected, props, "the other properties are unchanged");
+    }
+
+    @Test
+    void resultFileDownloadThreadsInTheUrlAreTheUsers() {
+        for (String setting : new String[] {"MaxResultFileDownloadThreads=4", "maxresultfiledownloadthreads=4",
+                "MAXRESULTFILEDOWNLOADTHREADS = 4"})
+            Assertions.assertNull(properties("/sql/1.0/warehouses/w1;" + setting, null).getProperty("MaxResultFileDownloadThreads"), setting);
+        Assertions.assertNull(properties(null, "jdbc:databricks://h:443/default;httpPath=/x;MaxResultFileDownloadThreads=4;AuthMech=3")
+                .getProperty("MaxResultFileDownloadThreads"));
+        Assertions.assertEquals("10", properties(null, "jdbc:databricks://h:443/default;httpPath=/x;AuthMech=3")
+                .getProperty("MaxResultFileDownloadThreads"));
+        Assertions.assertEquals("10", properties("/sql/1.0/warehouses/MaxResultFileDownloadThreadsX", null)
+                .getProperty("MaxResultFileDownloadThreads"), "only a setting counts, not the name inside a value");
     }
 
     // The two views with the columns Unity Catalog documents, in SQLite: the query itself is run, not read

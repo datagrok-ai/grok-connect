@@ -8,6 +8,7 @@
 * Streaming: the fetch pipeline (`grok.connect.pipelineFetch`) is on by default only when the JVM sees more than one processor — on one it measured no faster, even with a 50 ms round trip to the database, and held more heap and GC; an explicit `true`/`false` still wins, and the choice is logged at startup
 * Binary columns (Databricks `BINARY`, Postgres `bytea`, Oracle `RAW`, ...) are converted to text about 4× faster; the text is unchanged
 * Databricks: schema browsing remembers a connection found to be on Unity Catalog instead of detecting it on every call, and the tables/columns query joins the two views on plain names; the schema still matches in any case, while catalog and table names stay case-sensitive as before
+* Databricks: `MaxResultFileDownloadThreads` defaults to 10 unless the connection sets it
 
 # 2.8.12
 
