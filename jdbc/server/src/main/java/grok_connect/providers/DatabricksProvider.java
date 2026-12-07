@@ -45,13 +45,13 @@ public class DatabricksProvider extends JdbcDataProvider {
     private static final Pattern DOWNLOAD_THREADS_IN_URL = Pattern.compile("(?i)[;?&/]\\s*" + DOWNLOAD_THREADS + "\\s*=");
 
     private static final int UNITY_CATALOG_CACHE_SIZE = 256;
-    private final Set<String> unityCatalogConnections = Collections.synchronizedSet(Collections.newSetFromMap(
+    private final Map<String, Boolean> unityCatalogConnections = Collections.synchronizedMap(
             new LinkedHashMap<String, Boolean>(16, 0.75f, true) {
                 @Override
                 protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
                     return size() > UNITY_CATALOG_CACHE_SIZE;
                 }
-            }));
+            });
 
     public DatabricksProvider() {
         driverClassName = "com.databricks.client.jdbc.Driver";
@@ -347,8 +347,8 @@ public class DatabricksProvider extends JdbcDataProvider {
         return tryGetSchemaWithCatalogColumn(db, infoSchemaPath, catalog, schema, table, false);
     }
 
-    DataFrame tryGetSchemaWithCatalogColumn(Connection db, String infoSchemaPath, String catalog,
-                                            String schema, String table, boolean useCatalogColumn) {
+    private DataFrame tryGetSchemaWithCatalogColumn(Connection db, String infoSchemaPath, String catalog,
+                                                    String schema, String table, boolean useCatalogColumn) {
         DataFrame result = DataFrame.fromColumns(
                 new StringColumn("table_catalog"),
                 new StringColumn("table_schema"),
@@ -366,10 +366,10 @@ public class DatabricksProvider extends JdbcDataProvider {
            .append("CASE WHEN t.table_type = 'VIEW' THEN 1 ELSE 0 END AS is_view ")
            .append("FROM ").append(infoSchemaPath).append(".tables t ")
            .append("LEFT JOIN ").append(infoSchemaPath).append(".columns c ")
-           .append("  ON t.table_schema = c.table_schema ")
-           .append(" AND t.table_name = c.table_name ");
+           .append("  ON LOWER(t.table_schema) = LOWER(c.table_schema) ")
+           .append(" AND LOWER(t.table_name) = LOWER(c.table_name) ");
         if (useCatalogColumn)
-            sql.append(" AND t.table_catalog = c.table_catalog ");
+            sql.append(" AND LOWER(t.table_catalog) = LOWER(c.table_catalog) ");
 
         sql.append("WHERE 1=1 ");
 
@@ -378,7 +378,7 @@ public class DatabricksProvider extends JdbcDataProvider {
             sql.append("AND t.table_catalog = ? ");
 
         if (GrokConnectUtil.isNotEmpty(schema))
-            sql.append("AND LOWER(t.table_schema) = ? ");
+            sql.append("AND LOWER(t.table_schema) = LOWER(?) ");
 
         if (GrokConnectUtil.isNotEmpty(table))
             sql.append("AND t.table_name = ? ");
@@ -391,7 +391,7 @@ public class DatabricksProvider extends JdbcDataProvider {
                 ps.setString(idx++, catalog);
 
             if (GrokConnectUtil.isNotEmpty(schema))
-                ps.setString(idx++, schema.toLowerCase(Locale.ROOT));
+                ps.setString(idx++, schema);
 
             if (GrokConnectUtil.isNotEmpty(table))
                 ps.setString(idx, table);
@@ -493,11 +493,11 @@ public class DatabricksProvider extends JdbcDataProvider {
 
     Boolean isUnityCatalog(DataConnection connection, Connection db) {
         String key = unityCatalogCacheKey(connection);
-        if (unityCatalogConnections.contains(key))
+        if (unityCatalogConnections.get(key) != null)
             return true;
         Boolean detected = detectUnityCatalog(db);
         if (Boolean.TRUE.equals(detected))
-            unityCatalogConnections.add(key);
+            unityCatalogConnections.put(key, true);
         return detected;
     }
 
@@ -506,7 +506,7 @@ public class DatabricksProvider extends JdbcDataProvider {
                 : connection.get("workspaceURL") + "|" + connection.get("httpPath");
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest((target + "|" + getProperties(connection)).getBytes(StandardCharsets.UTF_8));
+            byte[] hash = digest.digest((target + "|" + connection.getDb()).getBytes(StandardCharsets.UTF_8));
             return Base64.getEncoder().encodeToString(hash);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);

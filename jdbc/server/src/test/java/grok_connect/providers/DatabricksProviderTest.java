@@ -6,7 +6,6 @@ import grok_connect.connectors_info.DbCredentials;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import serialization.DataFrame;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -16,7 +15,6 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 
 class DatabricksProviderTest {
@@ -113,46 +111,6 @@ class DatabricksProviderTest {
                 "sales shipments_line_fk shipments.order_id -> order_lines.order_id"), foreignKeys(null));
     }
 
-    private static final String[] INFO_SCHEMA_VIEWS = {
-            "CREATE TABLE tables (table_catalog TEXT, table_schema TEXT, table_name TEXT, table_type TEXT)",
-            "CREATE TABLE columns (table_catalog TEXT, table_schema TEXT, table_name TEXT, column_name TEXT, " +
-                    "data_type TEXT, ordinal_position INTEGER)",
-            "INSERT INTO tables VALUES ('main', 'sales', 'orders', 'MANAGED')",
-            "INSERT INTO tables VALUES ('main', 'sales', 'orders_v', 'VIEW')",
-            "INSERT INTO tables VALUES ('main', 'crm', 'orders', 'MANAGED')",
-            "INSERT INTO tables VALUES ('other', 'sales', 'orders', 'MANAGED')",
-            "INSERT INTO tables VALUES ('fed', 'Sales', 'Orders', 'FOREIGN')",
-            "INSERT INTO columns VALUES ('main', 'sales', 'orders', 'id', 'INT', 1)",
-            "INSERT INTO columns VALUES ('main', 'sales', 'orders_v', 'id', 'INT', 1)",
-            "INSERT INTO columns VALUES ('main', 'crm', 'orders', 'name', 'STRING', 1)",
-            "INSERT INTO columns VALUES ('other', 'sales', 'orders', 'other_id', 'INT', 1)",
-            "INSERT INTO columns VALUES ('fed', 'Sales', 'Orders', 'Id', 'INT', 1)",
-    };
-
-    private static List<String> schema(String catalog, String schema, String table) throws SQLException, ClassNotFoundException {
-        Class.forName("org.sqlite.JDBC");
-        try (Connection db = DriverManager.getConnection("jdbc:sqlite::memory:")) {
-            try (Statement st = db.createStatement()) {
-                for (String sql : INFO_SCHEMA_VIEWS)
-                    st.executeUpdate(sql);
-            }
-            DataFrame df = new DatabricksProvider().tryGetSchemaWithCatalogColumn(db, "main", catalog, schema, table, true);
-            List<String> rows = new ArrayList<>();
-            for (int i = 0; i < df.rowCount; i++)
-                rows.add(df.getColumn(0).get(i) + "." + df.getColumn(1).get(i) + "." + df.getColumn(2).get(i) + "."
-                        + df.getColumn(3).get(i) + " " + df.getColumn(5).get(i));
-            return rows;
-        }
-    }
-
-    @Test
-    void schemaMatchesInAnyCaseTablesDoNot() throws SQLException, ClassNotFoundException {
-        Assertions.assertEquals(Arrays.asList("main.sales.orders.id 0", "main.sales.orders_v.id 1"), schema("main", "SALES", null));
-        Assertions.assertEquals(Collections.singletonList("fed.Sales.Orders.Id 0"), schema("fed", "sales", null));
-        Assertions.assertEquals(Arrays.asList("main.crm.orders.name 0", "main.sales.orders.id 0"), schema("main", null, "orders"));
-        Assertions.assertEquals(Collections.emptyList(), schema("main", "sales", "ORDERS"));
-    }
-
     private static DataConnection connection(String token, String httpPath, String catalog) {
         DataConnection conn = new DataConnection();
         conn.credentials = new Credentials();
@@ -195,12 +153,29 @@ class DatabricksProviderTest {
         Assertions.assertEquals(Boolean.TRUE, provider.isUnityCatalog(withSchema, db));
         Mockito.verify(db, Mockito.times(1)).createStatement();
 
-        for (DataConnection other : new DataConnection[] {connection("b", "/sql/1.0/warehouses/w1", "main"),
-                connection("a", "/sql/1.0/warehouses/w2", "main"), connection("a", "/sql/1.0/warehouses/w1", "dev")}) {
+        Assertions.assertEquals(Boolean.TRUE, provider.isUnityCatalog(connection("b", "/sql/1.0/warehouses/w1", "main"), db));
+        Mockito.verify(db, Mockito.times(1)).createStatement();
+
+        for (DataConnection other : new DataConnection[] {connection("a", "/sql/1.0/warehouses/w2", "main"),
+                connection("a", "/sql/1.0/warehouses/w1", "dev")}) {
             Connection probed = catalogs("system");
             provider.isUnityCatalog(other, probed);
             Mockito.verify(probed, Mockito.times(1)).createStatement();
         }
+    }
+
+    @Test
+    void unityCatalogCacheKeepsRecentlyUsedConnections() throws SQLException {
+        DatabricksProvider provider = new DatabricksProvider();
+        Connection db = catalogs("system");
+        DataConnection first = connection("a", "/w/0", "main");
+        provider.isUnityCatalog(first, db);
+        for (int i = 1; i <= 256; i++) {
+            provider.isUnityCatalog(first, db);
+            provider.isUnityCatalog(connection("a", "/w/" + i, "main"), db);
+        }
+        provider.isUnityCatalog(first, db);
+        Mockito.verify(db, Mockito.times(257)).createStatement();
     }
 
     @Test

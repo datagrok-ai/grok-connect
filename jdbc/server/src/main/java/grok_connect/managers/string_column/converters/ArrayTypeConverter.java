@@ -12,7 +12,9 @@ public class ArrayTypeConverter implements Converter<String> {
     private String getStringArrayRepresentation(Object array) {
         byte[] bytes = array instanceof byte[] ? (byte[]) array : null;
         int length = Array.getLength(array);
-        StringBuilder builder = new StringBuilder("[");
+        StringBuilder builder = bytes != null ? new StringBuilder((int) Math.min(2 + 5L * length, Integer.MAX_VALUE - 8))
+                : new StringBuilder();
+        builder.append("[");
         for (int i = 0; i < length; i++) {
             if (bytes != null) {
                 builder.append(bytes[i]);
