@@ -73,7 +73,6 @@ public class QueryManagerTest {
         return df;
     }
 
-    // In-heap estimate: 16 B per row slot + 2 B per char.
     private static DataFrame strings(int rows, int chars) {
         StringColumn col = new StringColumn("s", rows);
         String value = new String(new char[chars]).replace('\0', 'x');
@@ -124,30 +123,18 @@ public class QueryManagerTest {
 
     @Test
     public void fetchSizeClampsAt100000Rows() {
-        QueryManager m = manager("{}");
-        Assertions.assertEquals(100000, m.getFetchSize(chunk(false), 0), "16 B/row -> 625K rows, clamped");
-        Assertions.assertEquals(100000, m.getFetchSize(chunk(false), 1f), "1 B/row on the wire -> heap decides, clamped");
+        Assertions.assertEquals(100000, manager("{}").getFetchSize(chunk(false), 1f));
+        Assertions.assertEquals(100000, manager("{\"connectFetchSize\":\"100 MB\"}").getFetchSize(chunk(false), 1f));
     }
 
     @Test
-    public void heapEstimateDecidesForRepetitiveStrings() {
+    public void fetchSizeFollowsTheLargerOfHeapAndWireBytesPerRow() {
         QueryManager m = manager("{}");
-        m.reportSerialized(20_000, 1000);
-        Assertions.assertEquals(50000, m.getFetchSize(strings(1000, 92), m.getWireBytesPerRow()),
-                "200 B/row in heap, 20 B/row on the wire -> 50K rows, not 500K");
-    }
-
-    @Test
-    public void wireBytesDecideWhenLargerThanHeap() {
-        QueryManager m = manager("{}");
+        DataFrame df = strings(1000, 92);
+        Assertions.assertEquals(50000, m.getFetchSize(df, 0), "200 B/row in heap");
+        Assertions.assertEquals(50000, m.getFetchSize(df, 20f), "20 B/row on the wire");
         m.reportSerialized(1_000_000, 1000);
-        Assertions.assertEquals(25000, m.getFetchSize(strings(1000, 92), 400f), "the caller's snapshot wins over the field");
-    }
-
-    @Test
-    public void byteTargetOptionIsCappedAt100000Rows() {
-        QueryManager m = manager("{\"connectFetchSize\":\"100 MB\"}");
-        Assertions.assertEquals(100000, m.getFetchSize(chunk(false), 1f), "100 MB / 16 B/row -> 6.25M rows, clamped");
+        Assertions.assertEquals(25000, m.getFetchSize(df, 400f), "400 B/row on the wire, the caller's snapshot over the field");
     }
 
     @ParameterizedTest

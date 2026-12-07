@@ -125,8 +125,7 @@ public class QueryManager {
     }
 
     /** {@code wireBytesPerRow} (the caller's snapshot of {@link #getWireBytesPerRow()}, 0 = unknown) sizes the chunk
-     *  after this one, with this chunk's in-heap estimate, so the decision does not depend on which serialize has
-     *  completed while this fetch runs. */
+     *  after this one, so the decision does not depend on which serialize has completed while this fetch runs. */
     public DataFrame getSubDF(int dfNumber, float wireBytesPerRow) throws SQLException, QueryCancelledByUser {
         DataFrame df = new DataFrame();
         if (!isFinished && !resultSet.isClosed() && !connection.isClosed()) {
@@ -263,8 +262,6 @@ public class QueryManager {
         int fetchSize = 0;
         if (df.rowCount != 0) {
             int maxChunkSize = chunkSize != -1 ? chunkSize : MAX_CHUNK_SIZE_BYTES;
-            // Strings serialize as a dictionary but cost one String per cell in heap; the wire term covers columns
-            // whose heap estimate leaves out per-element overhead (ByteArrayColumn, DataFrameColumn, complex values).
             float bytesPerRow = df.memoryInBytes() / (float) df.rowCount;
             if (wireBytesPerRow > 0)
                 bytesPerRow = Math.max(bytesPerRow, wireBytesPerRow);

@@ -45,8 +45,6 @@ public class DatabricksProvider extends JdbcDataProvider {
     private static final Pattern DOWNLOAD_THREADS_IN_URL = Pattern.compile("(?i)[;?&/]\\s*" + DOWNLOAD_THREADS + "\\s*=");
 
     private static final int UNITY_CATALOG_CACHE_SIZE = 256;
-    // Connections (see unityCatalogCacheKey) known to be on Unity Catalog: the probes cost up to three round trips
-    // per browse. Only that answer is kept, as a workspace does not go back to the legacy metastore.
     private final Set<String> unityCatalogConnections = Collections.synchronizedSet(Collections.newSetFromMap(
             new LinkedHashMap<String, Boolean>(16, 0.75f, true) {
                 @Override
@@ -168,16 +166,6 @@ public class DatabricksProvider extends JdbcDataProvider {
 
     @Override
     public String getConnectionStringImpl(DataConnection conn) {
-        String workspaceUrl = getWorkspaceHost(conn);
-        String schema = conn.get(DbCredentials.SCHEMA);
-        String url = "jdbc:databricks://" + workspaceUrl + ":443/" + (GrokConnectUtil.isEmpty(schema) ? descriptor.defaultSchema : schema);
-        String httpPath = conn.get("httpPath");
-        if (GrokConnectUtil.isNotEmpty(httpPath))
-            url += ";httpPath=" + httpPath + ";";
-        return url;
-    }
-
-    private static String getWorkspaceHost(DataConnection conn) {
         String workspaceUrl = conn.get("workspaceURL");
         if (GrokConnectUtil.isNotEmpty(workspaceUrl)) {
             workspaceUrl = workspaceUrl.replaceFirst("(?i)^https?://", "");
@@ -188,7 +176,12 @@ public class DatabricksProvider extends JdbcDataProvider {
             if (colonIndex != -1)
                 workspaceUrl = workspaceUrl.substring(0, colonIndex);
         }
-        return workspaceUrl;
+        String schema = conn.get(DbCredentials.SCHEMA);
+        String url = "jdbc:databricks://" + workspaceUrl + ":443/" + (GrokConnectUtil.isEmpty(schema) ? descriptor.defaultSchema : schema);
+        String httpPath = conn.get("httpPath");
+        if (GrokConnectUtil.isNotEmpty(httpPath))
+            url += ";httpPath=" + httpPath + ";";
+        return url;
     }
 
     @Override
@@ -365,37 +358,6 @@ public class DatabricksProvider extends JdbcDataProvider {
                 new IntColumn("is_view")
         );
 
-        try (PreparedStatement ps = db.prepareStatement(getSchemaSql(infoSchemaPath, useCatalogColumn, catalog, schema, table))) {
-            List<String> params = getSchemaParams(useCatalogColumn, catalog, schema, table);
-            for (int i = 0; i < params.size(); i++)
-                ps.setString(i + 1, params.get(i));
-
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    result.addRow(
-                            useCatalogColumn ? rs.getString("table_catalog") : catalog,
-                            rs.getString("table_schema"),
-                            rs.getString("table_name"),
-                            rs.getString("column_name"),
-                            rs.getString("data_type"),
-                            rs.getInt("is_view")
-                    );
-                }
-            }
-            return result;
-        } catch (SQLException e) {
-            logger.debug("getSchema query failed with path {} (useCatalogColumn={}): {}",
-                    infoSchemaPath, useCatalogColumn, e.getMessage());
-            return null;
-        }
-    }
-
-    /**
-     * Tables and their columns. The join compares the two views' names as they are (both come from one
-     * information_schema, in one case), so a filter on t can be inferred for c as well. The schema matches in any
-     * case, as before: LOWER() of the stored name against the parameter, lower-cased in {@link #getSchemaParams}.
-     */
-    static String getSchemaSql(String infoSchemaPath, boolean useCatalogColumn, String catalog, String schema, String table) {
         StringBuilder sql = new StringBuilder();
         sql.append("SELECT ");
         if (useCatalogColumn)
@@ -422,19 +384,36 @@ public class DatabricksProvider extends JdbcDataProvider {
             sql.append("AND t.table_name = ? ");
 
         sql.append("ORDER BY t.table_schema, t.table_name, c.ordinal_position");
-        return sql.toString();
-    }
 
-    /** Parameters of {@link #getSchemaSql}, in order; the schema lower-cased. */
-    static List<String> getSchemaParams(boolean useCatalogColumn, String catalog, String schema, String table) {
-        List<String> params = new ArrayList<>();
-        if (useCatalogColumn && GrokConnectUtil.isNotEmpty(catalog))
-            params.add(catalog);
-        if (GrokConnectUtil.isNotEmpty(schema))
-            params.add(schema.toLowerCase(Locale.ROOT));
-        if (GrokConnectUtil.isNotEmpty(table))
-            params.add(table);
-        return params;
+        try (PreparedStatement ps = db.prepareStatement(sql.toString())) {
+            int idx = 1;
+            if (useCatalogColumn && GrokConnectUtil.isNotEmpty(catalog))
+                ps.setString(idx++, catalog);
+
+            if (GrokConnectUtil.isNotEmpty(schema))
+                ps.setString(idx++, schema.toLowerCase(Locale.ROOT));
+
+            if (GrokConnectUtil.isNotEmpty(table))
+                ps.setString(idx, table);
+
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    result.addRow(
+                            useCatalogColumn ? rs.getString("table_catalog") : catalog,
+                            rs.getString("table_schema"),
+                            rs.getString("table_name"),
+                            rs.getString("column_name"),
+                            rs.getString("data_type"),
+                            rs.getInt("is_view")
+                    );
+                }
+            }
+            return result;
+        } catch (SQLException e) {
+            logger.debug("getSchema query failed with path {} (useCatalogColumn={}): {}",
+                    infoSchemaPath, useCatalogColumn, e.getMessage());
+            return null;
+        }
     }
 
     private DataFrame getSchemaViaShowTables(Connection db, String catalog, String schema, String table)
@@ -512,7 +491,6 @@ public class DatabricksProvider extends JdbcDataProvider {
         return catalog;
     }
 
-    /** {@link #detectUnityCatalog}; a Unity Catalog answer is kept per connection, any other is detected each time. */
     Boolean isUnityCatalog(DataConnection connection, Connection db) {
         String key = unityCatalogCacheKey(connection);
         if (unityCatalogConnections.contains(key))
@@ -523,12 +501,9 @@ public class DatabricksProvider extends JdbcDataProvider {
         return detected;
     }
 
-    // What decides the answer, without keeping secrets: the workspace and warehouse (host, httpPath), and the
-    // properties, which carry the catalog (ConnCatalog) and the identity (auth method, token or client id/secret).
-    // Not the schema of the URL: each schema would be another entry. A custom connection string is used whole.
     private String unityCatalogCacheKey(DataConnection connection) {
         String target = connection.hasCustomConnectionString() ? getConnectionString(connection)
-                : getWorkspaceHost(connection) + "|" + connection.get("httpPath");
+                : connection.get("workspaceURL") + "|" + connection.get("httpPath");
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] hash = digest.digest((target + "|" + getProperties(connection)).getBytes(StandardCharsets.UTF_8));

@@ -64,8 +64,6 @@ public class SessionHandler {
     private MutationManager mutationManager;
     private boolean completedOk = false;
 
-    // On one processor the pipeline measured no faster, even with a 50 ms round trip to the database, and held
-    // more heap and GC; on more it overlaps fetch with serialize. An explicit property value always wins.
     static boolean pipelineEnabled(String property, int processors) {
         return property == null ? processors > 1 : Boolean.parseBoolean(property);
     }

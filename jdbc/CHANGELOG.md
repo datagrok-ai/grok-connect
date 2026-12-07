@@ -4,10 +4,10 @@
 
 * Fixed: Hive and Hive2 (a Spark Thrift server too) quoted names with SQL Server brackets, so a table opened from the Browse tree failed with `Syntax error at or near '['`; they now use backticks
 * Fixed: browsing a Hive or Hive2 schema failed with `Method not supported` — the driver has no foreign-key metadata, and Hive declares none; the provider now answers with no foreign keys
-* Fixed: heap exhaustion (`OutOfMemoryError`) with several large string-heavy results at once since 2.8.5 — chunks are sized by the larger of in-heap and serialized bytes per row, at most 100,000 rows for every provider; `connectFetchSize: "N MB"` now targets the larger of the two as well
-* Streaming: the fetch pipeline (`grok.connect.pipelineFetch`) is on by default only when the JVM sees more than one processor — on one it measured no faster, even with a 50 ms round trip to the database, and held more heap and GC; an explicit `true`/`false` still wins, and the choice is logged at startup
-* Binary columns (Databricks `BINARY`, Postgres `bytea`, Oracle `RAW`, ...) are converted to text about 4× faster; the text is unchanged
-* Databricks: schema browsing remembers a connection found to be on Unity Catalog instead of detecting it on every call, and the tables/columns query joins the two views on plain names; the schema still matches in any case, while catalog and table names stay case-sensitive as before
+* Fixed `OutOfMemoryError` with several large string results at once: chunks are sized by the larger of in-heap and serialized bytes per row, at most 100,000 rows
+* The fetch pipeline (`grok.connect.pipelineFetch`) is off by default on a single processor
+* Binary columns are converted to text about 4× faster
+* Databricks: schema browsing detects Unity Catalog once per connection and joins tables to columns on plain names
 * Databricks: `MaxResultFileDownloadThreads` defaults to 10 unless the connection sets it
 
 # 2.8.12
