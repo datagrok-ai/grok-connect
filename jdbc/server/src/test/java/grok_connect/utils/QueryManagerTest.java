@@ -11,6 +11,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 import serialization.BigIntColumn;
 import serialization.DataFrame;
+import serialization.StringColumn;
 import serialization.Types;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
@@ -72,6 +73,17 @@ public class QueryManagerTest {
         return df;
     }
 
+    // In-heap estimate: 16 B per row slot + 2 B per char.
+    private static DataFrame strings(int rows, int chars) {
+        StringColumn col = new StringColumn("s", rows);
+        String value = new String(new char[chars]).replace('\0', 'x');
+        for (int i = 0; i < rows; i++)
+            col.add(value);
+        DataFrame df = new DataFrame();
+        df.addColumn(col);
+        return df;
+    }
+
     @Test
     public void int8AsInt32ReadsGsonBooleanAndString() {
         Assertions.assertTrue(QueryManager.int8AsInt32(parse("{\"int8AsInt32\":true}").options));
@@ -111,13 +123,31 @@ public class QueryManagerTest {
     }
 
     @Test
-    public void fetchSizeClampsAt500000Rows() {
+    public void fetchSizeClampsAt100000Rows() {
         QueryManager m = manager("{}");
-        m.reportSerialized(100, 100);
-        Assertions.assertEquals(500000, m.getFetchSize(chunk(false), m.getWireBytesPerRow()), "1 B/row -> 10 MB target = 10M rows, clamped");
-        m.reportSerialized(100, 1);
-        Assertions.assertEquals(100000, m.getFetchSize(chunk(false), m.getWireBytesPerRow()), "100 B/row -> 100K rows, not clamped");
-        Assertions.assertEquals(100000, m.getFetchSize(chunk(false), 100f), "the caller's snapshot wins over the field");
+        Assertions.assertEquals(100000, m.getFetchSize(chunk(false), 0), "16 B/row -> 625K rows, clamped");
+        Assertions.assertEquals(100000, m.getFetchSize(chunk(false), 1f), "1 B/row on the wire -> heap decides, clamped");
+    }
+
+    @Test
+    public void heapEstimateDecidesForRepetitiveStrings() {
+        QueryManager m = manager("{}");
+        m.reportSerialized(20_000, 1000);
+        Assertions.assertEquals(50000, m.getFetchSize(strings(1000, 92), m.getWireBytesPerRow()),
+                "200 B/row in heap, 20 B/row on the wire -> 50K rows, not 500K");
+    }
+
+    @Test
+    public void wireBytesDecideWhenLargerThanHeap() {
+        QueryManager m = manager("{}");
+        m.reportSerialized(1_000_000, 1000);
+        Assertions.assertEquals(25000, m.getFetchSize(strings(1000, 92), 400f), "the caller's snapshot wins over the field");
+    }
+
+    @Test
+    public void byteTargetOptionIsCappedAt100000Rows() {
+        QueryManager m = manager("{\"connectFetchSize\":\"100 MB\"}");
+        Assertions.assertEquals(100000, m.getFetchSize(chunk(false), 1f), "100 MB / 16 B/row -> 6.25M rows, clamped");
     }
 
     @ParameterizedTest

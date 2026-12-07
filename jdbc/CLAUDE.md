@@ -307,8 +307,9 @@ pool task per chunk does fetch + serialize (the previous sequencing; the bytes a
 
 - Fetch sizing: the WS thread snapshots `QueryManager.getWireBytesPerRow()` (serialized bytes/row
   of the last chunk `serialize` reported) when it schedules a fetch and passes it as
-  `getSubDF(n, wireBytesPerRow)`, which sizes the chunk after n from it (`memoryInBytes()/rowCount`
-  only while it is 0) — so the size does not depend on which serialize happened to finish first.
+  `getSubDF(n, wireBytesPerRow)`, which sizes the chunk after n from the larger of it and chunk n's
+  `memoryInBytes()/rowCount` (the heap estimate alone while it is 0) — so the size does not depend on
+  which serialize happened to finish first.
 - Separate data per stage: `getSubDF` for every chunk after the first calls
   `ResultSetManager.detach(nextColSize)` before reading — `DefaultResultSetManager` replaces each
   column with a fresh instance of the same class (`Column.getColumnForType`, class asserted;
@@ -534,12 +535,14 @@ Override via query options:
 - `connectFetchSize`: Override all chunks (rows or `"N MB"` for byte-based)
 - `initConnectFetchSize`: Override first chunk only (rows)
 
-Example: `queryCall.options['connectFetchSize'] = '5 MB'` targets 5 MB chunks.
+Example: `queryCall.options['connectFetchSize'] = '5 MB'` targets 5 MB chunks, in heap or on the wire,
+whichever is larger.
 
 Default adaptive behavior: initial 100 rows, then auto-calculated per chunk targeting
-10 MB (`MAX_CHUNK_SIZE_BYTES`) from the serialized bytes/row of the previous chunk
-(`lastWireBytesPerRow`; the in-memory estimate is used only before any chunk was serialized),
-capped at 500,000 rows (`MAX_FETCH_SIZE`).
+10 MB (`MAX_CHUNK_SIZE_BYTES`) from the larger of the previous chunk's in-heap bytes/row
+(`memoryInBytes()/rowCount`) and its serialized bytes/row (`lastWireBytesPerRow`, once a chunk was
+serialized), capped at 100,000 rows (`MAX_FETCH_SIZE`). The heap side matters for repeated strings:
+dictionary encoding makes them a few bytes on the wire but one `String` per cell in heap.
 
 ## Runtime Configuration
 

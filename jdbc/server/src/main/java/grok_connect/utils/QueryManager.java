@@ -38,7 +38,7 @@ public class QueryManager {
     public static final String ALLOW_COL_TYPE_CHANGE_TAG = "ALLOW_COL_TYPE_CHANGE";
     private static final int DEFAULT_GZIP_LEVEL = 1;
     private static final int MAX_CHUNK_SIZE_BYTES = 10_000_000;
-    private static final int MAX_FETCH_SIZE = 500000;
+    private static final int MAX_FETCH_SIZE = 100_000;
     private static final int MIN_FETCH_SIZE = 100;
     private static final Logger LOGGER = LoggerFactory.getLogger(QueryManager.class);
     public boolean isDebug;
@@ -125,7 +125,8 @@ public class QueryManager {
     }
 
     /** {@code wireBytesPerRow} (the caller's snapshot of {@link #getWireBytesPerRow()}, 0 = unknown) sizes the chunk
-     *  after this one, so the decision does not depend on which serialize has completed while this fetch runs. */
+     *  after this one, with this chunk's in-heap estimate, so the decision does not depend on which serialize has
+     *  completed while this fetch runs. */
     public DataFrame getSubDF(int dfNumber, float wireBytesPerRow) throws SQLException, QueryCancelledByUser {
         DataFrame df = new DataFrame();
         if (!isFinished && !resultSet.isClosed() && !connection.isClosed()) {
@@ -262,7 +263,11 @@ public class QueryManager {
         int fetchSize = 0;
         if (df.rowCount != 0) {
             int maxChunkSize = chunkSize != -1 ? chunkSize : MAX_CHUNK_SIZE_BYTES;
-            float bytesPerRow = wireBytesPerRow > 0 ? wireBytesPerRow : (float) (df.memoryInBytes() / df.rowCount);
+            // Strings serialize as a dictionary but cost one String per cell in heap; the wire term covers columns
+            // whose heap estimate leaves out per-element overhead (ByteArrayColumn, DataFrameColumn, complex values).
+            float bytesPerRow = df.memoryInBytes() / (float) df.rowCount;
+            if (wireBytesPerRow > 0)
+                bytesPerRow = Math.max(bytesPerRow, wireBytesPerRow);
             fetchSize = Math.round(maxChunkSize / bytesPerRow);
         }
         return Math.min(Math.max(MIN_FETCH_SIZE, fetchSize), MAX_FETCH_SIZE);

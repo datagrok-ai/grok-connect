@@ -387,6 +387,31 @@ public class SessionHandlerGzipChunkTest {
         Assertions.assertNotEquals(150, rowsOf(pipelined.get(2)), "chunk 3 must be sized from serialized bytes, not the init size");
     }
 
+    // Repeated strings are a few bytes per row on the wire but one String per cell in heap: adaptive sizing
+    // must follow the heap, or chunks grow to hundreds of thousands of rows (GROK-20752 regression).
+    @Test
+    public void adaptiveChunksOfRepeatedStringsFollowTheHeapEstimate() throws Throwable {
+        int rows = 200_000;
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + db);
+             Statement s = c.createStatement()) {
+            s.execute("CREATE TABLE rep (id int, a text, b text, c text)");
+            s.execute("INSERT INTO rep WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < " + rows + ") "
+                    + "SELECT i, 'category-value-number-' || (i % 10) || '-padded-to-forty-chars', 'status-' || (i % 3), "
+                    + "CASE WHEN i % 5 = 0 THEN NULL ELSE 'some-longer-repeated-description-text-' || (i % 7) END FROM n");
+        }
+        List<Sent> sent = bothModes("SELECT id, a, b, c FROM rep ORDER BY id", null, null, false, -1);
+        Assertions.assertTrue(sent.size() >= 4, "got " + sent.size() + " chunks");
+        int total = rowsOf(sent.get(0));
+        for (int i = 1; i < sent.size(); i++) {
+            int chunkRows = rowsOf(sent.get(i));
+            total += chunkRows;
+            Assertions.assertTrue(chunkRows <= 100_000, "chunk " + (i + 1) + " has " + chunkRows + " rows");
+            Assertions.assertTrue(sent.get(i).bytes.length < 10_000_000 / 4,
+                    "chunk " + (i + 1) + " is " + sent.get(i).bytes.length + " B on the wire: sized from wire bytes, not heap");
+        }
+        Assertions.assertEquals(rows, total);
+    }
+
     @Test
     public void closeMidStreamCancelsBothStagesAndReleasesTheConnection() throws Throwable {
         boolean previous = SessionHandler.PIPELINE;
