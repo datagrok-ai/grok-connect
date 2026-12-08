@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test of a built grok_connect image: boots it, checks the runtime contract
-# (user, locale, JVM settings) and runs real queries through the HTTP API.
+# (user, locale, JVM settings), asks every provider for a connection test and runs real
+# queries through the HTTP API.
 #   main:     Access (northwind.mdb shipped in the image), SQLite through the JVM directly
 #             (not an HTTP provider; proves the native sqlite-jdbc loads on musl)
 #             and Postgres (service container on localhost:5432).
@@ -50,6 +51,26 @@ curl -sf "$url/conn" > "$work/conn.json"
 providers=$(python3 -c 'import json,sys; print(",".join(sorted(d["type"] for d in json.load(open(sys.argv[1])))))' "$work/conn.json")
 echo "providers: $providers"
 
+# Every advertised provider must answer a connection test against a closed port with a
+# connection error (HTTP 200), never with a server error: a driver that cannot start on this
+# JVM (a missing class, the wrong variant of a multi-release class) surfaces as HTTP 500.
+IFS=',' read -ra provider_list <<< "$providers"
+# one parameter set that every provider accepts (Snowflake and Athena need theirs to build a URL)
+test_params='"parameters":{"server":"127.0.0.1","port":9,"db":"x","ssl":false,"region":"us-east-1",
+  "accountLocator":"x","cloud":"aws","warehouse":"x","projectId":"x","S3OutputLocation":"s3://x/y"},
+  "credentials":{"parameters":{"login":"u","password":"p","accessKey":"AKIAX","secretKey":"x"}}'
+for p in "${provider_list[@]}"; do
+  curl -s --retry 2 --retry-all-errors -o "$work/test-$p.txt" -w '%{http_code}' --max-time 180 -X POST "$url/test" \
+    -H 'Content-Type: application/json' --data-binary "{\"dataSource\":\"$p\",$test_params}" \
+    > "$work/test-$p.code" &
+done
+wait
+for p in "${provider_list[@]}"; do
+  [ "$(cat "$work/test-$p.code")" = "200" ] \
+    || fail "provider $p: connection test answered HTTP $(cat "$work/test-$p.code"): $(head -c 400 "$work/test-$p.txt")"
+done
+echo "connection test: ${#provider_list[@]} providers answer"
+
 # POST /query and check the JSON header of the binary reply: no error, expected row count.
 query() {
   local label=$1 body=$2 rows=$3 out="$work/$1.bin"
@@ -82,38 +103,21 @@ if [ "$flavor" = "main" ]; then
     "connection":{"dataSource":"Access","parameters":{"db":"/tmp/northwind.mdb"}}}}' 1
 
   # SQLite is not an HTTP provider; drive the shaded sqlite-jdbc (JNI) in the image's JVM
-  # through the JRE's Nashorn shell to prove its musl native loads and queries.
-  docker exec -i "$name" sh -c 'cat > /tmp/sqlite_smoke.js' <<'JS'
-var c = java.sql.DriverManager.getConnection("jdbc:sqlite:/home/grok/northwind/Northwind.sl3");
-var rs = c.createStatement().executeQuery("select count(*), sqlite_version() from Products");
-rs.next();
-print("sqlite: " + rs.getInt(1) + " products, sqlite " + rs.getString(2));
-if (rs.getInt(1) != 77) java.lang.System.exit(1);
-c.close();
-JS
-  docker exec "$name" java -cp grok_connect.jar jdk.nashorn.tools.Shell /tmp/sqlite_smoke.js \
-    || fail "sqlite: native driver query failed"
+  # through JdbcProbe to prove its musl native loads and queries.
+  sqlite=$(docker exec "$name" java @jvm.options -cp grok_connect.jar grok_connect.utils.JdbcProbe \
+    jdbc:sqlite:/home/grok/northwind/Northwind.sl3 --sql 'select count(*), sqlite_version() from Products') \
+    || fail "sqlite: native driver query failed: $sqlite"
+  echo "sqlite: $sqlite"
+  [[ "$sqlite" == "77|"* ]] || fail "sqlite: expected 77 products"
 
   # Athena v3 needs SDK classes Maven does not publish (athenastreaming); without them every
-  # connection dies in ConnectionConfiguration with a linkage error. Fake keys against a closed
-  # local port must fail on the network instead.
-  docker exec -i "$name" sh -c 'cat > /tmp/athena_smoke.js' <<'JS'
-var p = new java.util.Properties();
-p.put("User", "AKIASMOKETEST");
-p.put("Password", "smoke");
-p.put("OutputLocation", "s3://smoke/results/");
-p.put("AthenaEndpoint", "https://127.0.0.1:9");
-try {
-  java.sql.DriverManager.getConnection("jdbc:athena://Region=us-east-1;", p).close();
-} catch (e) {
-  var t = e.javaException || e;
-  print("athena: " + t);
-  for (var c = t; c != null; c = c.getCause())
-    if (c instanceof java.lang.LinkageError || c instanceof java.lang.ClassNotFoundException) java.lang.System.exit(1);
-}
-JS
-  docker exec "$name" java -cp 'grok_connect.jar:lib/*' jdk.nashorn.tools.Shell /tmp/athena_smoke.js \
-    || fail "athena: driver classes missing from the image"
+  # connection dies in ConnectionConfiguration with a linkage error (JdbcProbe exit code 1).
+  # Fake keys against a closed local port must fail on the network instead (exit code 2).
+  athena_rc=0
+  docker exec "$name" java @jvm.options -cp 'grok_connect.jar:lib/*' grok_connect.utils.JdbcProbe \
+    'jdbc:athena://Region=us-east-1;' User=AKIASMOKETEST Password=smoke \
+    OutputLocation=s3://smoke/results/ AthenaEndpoint=https://127.0.0.1:9 || athena_rc=$?
+  [ "$athena_rc" -ne 1 ] || fail "athena: driver classes missing from the image"
 
   query postgres '{"id":"smoke-postgres","options":{},"func":{"#type":"DataQuery","name":"pg","params":[],
     "query":"select g as id, md5(g::text) as label, now() as ts from generate_series(1, 1000) g",

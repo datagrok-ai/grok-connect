@@ -33,10 +33,11 @@ grok_connect.cmd         # Windows
 # Start REST server (port 1234, 4GB heap). Keep the jar FIRST on the classpath: with lib/* first,
 # an SLF4J 1.x bundled in a driver jar shadows the shaded 2.x and GrokConnect.<clinit> crashes
 # (grok_connect.cmd / .sh and the Dockerfile all put the jar first).
-java -Xmx4g -classpath "$(ls server/target/grok_connect-*.jar):server/lib/*" grok_connect.GrokConnect
+# @jvm.options: the --add-opens / native-access switches the drivers need on Java 25.
+java @jvm.options -Xmx4g -classpath "$(ls server/target/grok_connect-*.jar):server/lib/*" grok_connect.GrokConnect
 
 # Shell mode (CLI for testing queries)
-java -classpath "$(ls server/target/grok_connect-*.jar):server/lib/*" grok_connect.GrokConnectShell
+java @jvm.options -classpath "$(ls server/target/grok_connect-*.jar):server/lib/*" grok_connect.GrokConnectShell
 ```
 
 ### Testing
@@ -403,8 +404,8 @@ server/src/main/java/grok_connect/
 
 | Category | Technology      | Version         |
 |----------|-----------------|-----------------|
-| Language | Java            | 8               |
-| Language | Kotlin          | 1.6.21          |
+| Language | Java            | 25              |
+| Language | Kotlin          | 2.5.0           |
 | Build    | Maven           | 3+              |
 | REST     | Spark Java      | 2.9.4           |
 | HTTP     | Jetty           | 9.4.x           |
@@ -552,14 +553,29 @@ Default settings (can be overridden):
 
 ## Notes
 
-- Source/target level is Java 8 (`pom.xml`; some JDBC drivers don't support newer versions) and
-  the Docker image builds on `datagrok/openjdk:8` but runs on a minimal Alpine root (musl) with
-  the Temurin 8 JRE (`/opt/java/openjdk`) — bundled JNI libraries must have a musl build or a
-  pure-Java fallback; `.github/scripts/jdbc_smoke_test.sh` (CI) lists what each one resolves. The shade config drops `META-INF/versions/**`,
-  so it must also drop every service entry that points at a multi-release class — dnsjava's
-  `META-INF/services/java.net.spi.InetAddressResolverProvider` is excluded for that reason
-  (`server/pom.xml`); with it present, JDK 18+ fails every `InetAddress` lookup
-  (`ServiceConfigurationError`) and every JDBC connect times out (~30 s, pool `total=0`).
+- Release level is Java 25 (`maven.compiler.release` in the poms; the build needs JDK 25) and
+  the Docker image builds on `maven:3.9-eclipse-temurin-25` but runs on a minimal Alpine root
+  (musl) with the Temurin 25 JRE (`/opt/java/openjdk`). The drivers were written for Java 8, so
+  every launch passes `@jvm.options` (`jdbc/jvm.options`: `--add-opens` for the JDK internals
+  drivers reflect into, `--enable-native-access`, `--sun-misc-unsafe-memory-access=allow`) —
+  the image entrypoint, `grok_connect.sh` / `.cmd` and Surefire all read that one file; a driver
+  failing with `InaccessibleObjectException` needs a line there. The JRE has no script engine
+  and no `jshell`: `grok_connect.utils.JdbcProbe <jdbc url> [--sql <query>] [key=value ...]`
+  opens a connection inside the image's JVM (exit 1 = driver classes missing), which is how
+  the smoke test reaches SQLite and Athena. Bundled JNI libraries must have a musl build or a
+  pure-Java fallback; `.github/scripts/jdbc_smoke_test.sh` (CI) lists what each one resolves. The shaded jar is a multi-release
+  jar (`Multi-Release: true` in its manifest, `META-INF/versions/**` kept): a driver that ships
+  per-JDK classes must get the Java 25 variant, or it refuses to start (SAP ngdbc: `AssertionError:
+  Unexpected Java class loaded under Java version 25`, an HTTP 500 on any call to the provider).
+  dnsjava's `META-INF/services/java.net.spi.InetAddressResolverProvider` stays excluded
+  (`server/pom.xml`): with it, dnsjava replaces the JDK's host name resolver for every driver.
+  The smoke test posts `/test` for every advertised provider against a closed port and fails on
+  anything but HTTP 200, which catches a driver that cannot start on this JVM.
+- MongoDB: `mongojdbc` runs queries through Nashorn, which left the JDK in Java 15, and its
+  classes reference `jdk.nashorn.*` directly. `server/lib/mongojdbc1.2-nashorn15.jar` is the
+  original `mongojdbc1.2.jar` passed through maven-shade with one relocation,
+  `jdk.nashorn` → `org.openjdk.nashorn`; the engine itself is the Maven dependency
+  `org.openjdk.nashorn:nashorn-core`. Redo the relocation when the driver is updated.
 - Two image flavors from one codebase: `datagrok/grok_connect` (main) and `datagrok/grok_connect_extended`
   (opt-in; ships only the CVE-quarantined drivers — Amazon Neptune 3.0.3, Cloudera Impala). The `FLAVOR`
   build arg prunes `lib/`, and the `GROK_CONNECT_PROVIDERS` build arg (comma-separated `descriptor.type`

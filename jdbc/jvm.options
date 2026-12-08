@@ -1,0 +1,26 @@
+# JVM switches GrokConnect needs on Java 25 (a java @argfile: one option per line).
+# Used by the Docker image, grok_connect.sh / grok_connect.cmd and the Maven tests.
+
+# JDBC drivers written for Java 8 reach into JDK internals by reflection: Arrow buffers
+# (Databricks, Snowflake, BigQuery) need java.nio, Hadoop/Hive Kerberos need sun.security.krb5,
+# javassist and old proxies need java.lang.
+--add-opens=java.base/java.lang=ALL-UNNAMED
+--add-opens=java.base/java.lang.invoke=ALL-UNNAMED
+--add-opens=java.base/java.lang.reflect=ALL-UNNAMED
+--add-opens=java.base/java.io=ALL-UNNAMED
+--add-opens=java.base/java.net=ALL-UNNAMED
+--add-opens=java.base/java.nio=ALL-UNNAMED
+--add-opens=java.base/java.util=ALL-UNNAMED
+--add-opens=java.base/java.util.concurrent=ALL-UNNAMED
+--add-opens=java.base/java.util.concurrent.atomic=ALL-UNNAMED
+--add-opens=java.base/sun.nio.ch=ALL-UNNAMED
+--add-opens=java.base/sun.nio.cs=ALL-UNNAMED
+--add-opens=java.base/sun.util.calendar=ALL-UNNAMED
+--add-opens=java.security.jgss/sun.security.krb5=ALL-UNNAMED
+--add-opens=java.sql/java.sql=ALL-UNNAMED
+
+# Native libraries bundled in drivers (sqlite-jdbc, netty, conscrypt, zstd/lz4) load without a warning.
+--enable-native-access=ALL-UNNAMED
+
+# sun.misc.Unsafe memory access (netty, Arrow, protobuf) warns on Java 24+ and is denied by a later default.
+--sun-misc-unsafe-memory-access=allow

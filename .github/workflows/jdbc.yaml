@@ -49,11 +49,11 @@ jobs:
         with:
           sparse-checkout: |
             ./jdbc
-      - name: Set up JDK 8
-        uses: actions/setup-java@v2
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
         with:
-          java-version: '8'
-          distribution: 'adopt'
+          java-version: '25'
+          distribution: 'temurin'
           # cache: maven
       - name: Build with Maven
         working-directory: ./jdbc

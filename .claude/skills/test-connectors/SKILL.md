@@ -24,7 +24,7 @@ Where `target` is one of:
 
 ## Prerequisites
 
-- **JDK 8** - Required by the project
+- **JDK 25** - Required by the project
 - **Maven 3+** - Build tool
 - **Docker** - Required for TestContainers-based integration tests (most provider tests)
 

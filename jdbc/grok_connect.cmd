@@ -1,7 +1,7 @@
 :: Builds "GrokConnect" server or runs as shell application
 ::
 :: Requirements:
-::   * jdk 8 (https://www.oracle.com/technetwork/java/javase/downloads/jdk8-downloads-2133151.html)
+::   * jdk 25 (https://adoptium.net/temurin/releases/?version=25)
 ::   * maven 3+ (https://maven.apache.org/install.html)
 ::
 :: Parameters:
@@ -45,7 +45,7 @@ if "%1" == "shell" (
         call set REST_ARGS=%%REST_ARGS:*%2=%%
     )
 
-    for %%f in (%TARGET_DIR%\grok_connect-*.jar) do java -Xmx4g -classpath %%f;%GROK_CONNECT_DIR%\lib\* grok_connect.GrokConnectShell %REST_ARGS%
+    for %%f in (%TARGET_DIR%\grok_connect-*.jar) do java @jvm.options -Xmx4g -classpath %%f;%GROK_CONNECT_DIR%\lib\* grok_connect.GrokConnectShell %REST_ARGS%
 ) else (
     :: Remove target
     del /s /q %TARGET_DIR%
@@ -72,7 +72,7 @@ if "%1" == "shell" (
 
     :: Run connector server with shared libraries
     if "%1" == "run" (
-        for %%f in (%TARGET_DIR%\grok_connect-*.jar) do call java -Xmx4g -classpath %%f;%GROK_CONNECT_DIR%\lib\* grok_connect.GrokConnect
+        for %%f in (%TARGET_DIR%\grok_connect-*.jar) do call java @jvm.options -Xmx4g -classpath %%f;%GROK_CONNECT_DIR%\lib\* grok_connect.GrokConnect
         pause
     )
 )

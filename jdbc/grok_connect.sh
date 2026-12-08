@@ -3,7 +3,7 @@
 # Builds "GrokConnect" server or runs as shell application
 #
 #  Requirements:
-#    * jdk 8 (https://www.oracle.com/technetwork/java/javase/downloads/jdk8-downloads-2133151.html)
+#    * jdk 25 (https://adoptium.net/temurin/releases/?version=25)
 #    * maven 3+ (https://maven.apache.org/install.html)
 #
 # Parameters:
@@ -49,7 +49,7 @@ if [ "$1" == "shell" ]; then
     fi
 
     GROK_CONNECT=$(grok_connect_jar)
-    java -Xmx4g -classpath ${TARGET_DIR}/${GROK_CONNECT}:${GROK_CONNECT_DIR}/lib/* grok_connect.GrokConnectShell "$@"
+    java @jvm.options -Xmx4g -classpath ${TARGET_DIR}/${GROK_CONNECT}:${GROK_CONNECT_DIR}/lib/* grok_connect.GrokConnectShell "$@"
 else
     # Remove target
     rm -rf ${TARGET_DIR}
@@ -78,9 +78,10 @@ else
     GROK_CONNECT=$(grok_connect_jar)
     ZIP_TMP_DIR=${TARGET_DIR}/grok_connect
     mkdir ${ZIP_TMP_DIR}
-    echo "java -Xmx4g -classpath ${GROK_CONNECT}:lib/* grok_connect.GrokConnect" > ${ZIP_TMP_DIR}/run_grok_connect.sh
+    echo "java @jvm.options -Xmx4g -classpath ${GROK_CONNECT}:lib/* grok_connect.GrokConnect" > ${ZIP_TMP_DIR}/run_grok_connect.sh
     cp ${TARGET_DIR}/${GROK_CONNECT} ${ZIP_TMP_DIR}/${GROK_CONNECT}
     cp -R ${GROK_CONNECT_DIR}/lib ${ZIP_TMP_DIR}/lib
+    cp jvm.options ${ZIP_TMP_DIR}/jvm.options
     CUR_DIR=$(pwd)
     cd ${ZIP_TMP_DIR}
     zip -r ../grok_connect.zip *
@@ -89,6 +90,6 @@ else
 
     # Run connector server with shared libraries
     if [ "$1" == "run" ]; then
-        java -Xmx4g -classpath ${TARGET_DIR}/${GROK_CONNECT}:${GROK_CONNECT_DIR}/lib/* grok_connect.GrokConnect
+        java @jvm.options -Xmx4g -classpath ${TARGET_DIR}/${GROK_CONNECT}:${GROK_CONNECT_DIR}/lib/* grok_connect.GrokConnect
     fi
 fi

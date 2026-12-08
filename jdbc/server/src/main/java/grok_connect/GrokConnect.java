@@ -67,6 +67,10 @@ public class GrokConnect {
         threadPool = Executors.newCachedThreadPool();
         PARENT_LOGGER.info(getStringLogMemory());
         providerManager = new ProviderManager();
+        // DriverManager loads every service-registered driver on first use. A driver class that
+        // initializes on another thread at that moment waits for DriverManager while DriverManager
+        // waits for it, so concurrent first connections after a start hung. Load them here, alone.
+        java.sql.DriverManager.getDrivers();
         int listenPort = getListenPort();
         port(listenPort);
         connectorsModule();
