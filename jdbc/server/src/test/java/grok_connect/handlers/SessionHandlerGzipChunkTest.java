@@ -388,6 +388,20 @@ public class SessionHandlerGzipChunkTest {
     }
 
     @Test
+    public void adaptiveChunksOfRepeatedStringsFollowTheHeapEstimate() throws Throwable {
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + db);
+             Statement s = c.createStatement()) {
+            s.execute("CREATE TABLE rep (a text, b text)");
+            s.execute("INSERT INTO rep WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200000) "
+                    + "SELECT 'category-value-number-' || (i % 10) || '-padded-to-forty-chars', 'status-' || (i % 3) FROM n");
+        }
+        List<Sent> sent = bothModes("SELECT a, b FROM rep", null, null, false, -1);
+        Assertions.assertTrue(sent.size() >= 4, "got " + sent.size() + " chunks");
+        for (Sent chunk : sent)
+            Assertions.assertTrue(rowsOf(chunk) <= 100_000 && chunk.bytes.length < 2_500_000, chunk.announce);
+    }
+
+    @Test
     public void closeMidStreamCancelsBothStagesAndReleasesTheConnection() throws Throwable {
         boolean previous = SessionHandler.PIPELINE;
         SessionHandler.PIPELINE = true;

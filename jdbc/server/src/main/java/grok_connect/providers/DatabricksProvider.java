@@ -11,8 +11,12 @@ import serialization.IntColumn;
 import serialization.StringColumn;
 import serialization.Types;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.*;
 import java.util.*;
+import java.util.regex.Pattern;
 
 @SuppressWarnings({"SqlDialectInspection", "SqlNoDataSourceInspection"})
 public class DatabricksProvider extends JdbcDataProvider {
@@ -35,6 +39,19 @@ public class DatabricksProvider extends JdbcDataProvider {
     // databricks-cli and Terraform Databricks provider hardcode.
     private static final String AZURE_DATABRICKS_APP_ID =
             "2ff814a6-3304-4ab8-85cb-cd0e6f879c1d";
+
+    private static final String DOWNLOAD_THREADS = "MaxResultFileDownloadThreads";
+    private static final String DEFAULT_DOWNLOAD_THREADS = "10";
+    private static final Pattern DOWNLOAD_THREADS_IN_URL = Pattern.compile("(?i)[;?&/]\\s*" + DOWNLOAD_THREADS + "\\s*=");
+
+    private static final int UNITY_CATALOG_CACHE_SIZE = 256;
+    private final Map<String, Boolean> unityCatalogConnections = Collections.synchronizedMap(
+            new LinkedHashMap<String, Boolean>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                    return size() > UNITY_CATALOG_CACHE_SIZE;
+                }
+            });
 
     public DatabricksProvider() {
         driverClassName = "com.databricks.client.jdbc.Driver";
@@ -140,6 +157,10 @@ public class DatabricksProvider extends JdbcDataProvider {
             setIfNotNull(properties, DbCredentials.PWD, token);
         }
 
+        String url = getConnectionString(conn);
+        if (url == null || !DOWNLOAD_THREADS_IN_URL.matcher(url).find())
+            properties.setProperty(DOWNLOAD_THREADS, DEFAULT_DOWNLOAD_THREADS);
+
         return properties;
     }
 
@@ -173,7 +194,7 @@ public class DatabricksProvider extends JdbcDataProvider {
                     DataFrame.fromColumns(new StringColumn("table_schema"));
 
             String catalog = getCatalog(connection, db);
-            String infoSchemaPath = getInfoSchemaPath(db, catalog);
+            String infoSchemaPath = getInfoSchemaPath(connection, db, catalog);
 
             SQLException primaryError;
             try {
@@ -259,8 +280,8 @@ public class DatabricksProvider extends JdbcDataProvider {
         return result;
     }
 
-    private String getInfoSchemaPath(Connection db, String catalog) throws SQLException {
-        Boolean isUnity = isUnityCatalog(db);
+    private String getInfoSchemaPath(DataConnection connection, Connection db, String catalog) {
+        Boolean isUnity = isUnityCatalog(connection, db);
         if (isUnity == null) {
             // Detection inconclusive - try Unity Catalog path first if catalog available, will fallback if it fails
             if (GrokConnectUtil.isNotEmpty(catalog))
@@ -279,7 +300,7 @@ public class DatabricksProvider extends JdbcDataProvider {
         try (Connection db = getConnection(connection)) {
 
             String catalog = getCatalog(connection, db);
-            String infoSchemaPath = getInfoSchemaPath(db, catalog);
+            String infoSchemaPath = getInfoSchemaPath(connection, db, catalog);
 
             // Try primary path
             DataFrame result = tryGetSchemaWithPath(db, infoSchemaPath, catalog, schema, table);
@@ -470,11 +491,33 @@ public class DatabricksProvider extends JdbcDataProvider {
         return catalog;
     }
 
+    Boolean isUnityCatalog(DataConnection connection, Connection db) {
+        String key = unityCatalogCacheKey(connection);
+        if (unityCatalogConnections.get(key) != null)
+            return true;
+        Boolean detected = detectUnityCatalog(db);
+        if (Boolean.TRUE.equals(detected))
+            unityCatalogConnections.put(key, true);
+        return detected;
+    }
+
+    private String unityCatalogCacheKey(DataConnection connection) {
+        String target = connection.hasCustomConnectionString() ? getConnectionString(connection)
+                : connection.get("workspaceURL") + "|" + connection.get("httpPath");
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest((target + "|" + connection.getDb()).getBytes(StandardCharsets.UTF_8));
+            return Base64.getEncoder().encodeToString(hash);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /**
      * Detects if the connection uses Unity Catalog.
      * @return true if Unity Catalog, false if legacy Hive metastore, null if detection is inconclusive
      */
-    private Boolean isUnityCatalog(Connection db) {
+    private Boolean detectUnityCatalog(Connection db) {
         // Method 1: Check SHOW CATALOGS - Unity Catalog has multiple catalogs or 'system' catalog
         try (Statement st = db.createStatement();
              ResultSet rs = st.executeQuery("SHOW CATALOGS")) {
@@ -624,7 +667,7 @@ public class DatabricksProvider extends JdbcDataProvider {
     @Override
     public String getCommentsQuery(DataConnection connection) throws GrokConnectException {
         try (Connection conn = getConnection(connection)) {
-            Boolean isUnity = isUnityCatalog(conn);
+            Boolean isUnity = isUnityCatalog(connection, conn);
             if (Boolean.FALSE.equals(isUnity))
                 throw new GrokConnectException("Cannot get comments for legacy metastore");
             // If isUnity is true or null (inconclusive), proceed - query will fail naturally if not Unity

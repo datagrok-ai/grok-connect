@@ -48,7 +48,10 @@ public class SessionHandler {
     private static final long MUTATION_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
     private static final String RESULT_PREFIX = "RESULT ";
     private static final long CANCEL_JOIN_TIMEOUT_MS = 5000;
-    static boolean PIPELINE = Boolean.parseBoolean(System.getProperty("grok.connect.pipelineFetch", "true"));
+    private static final String PIPELINE_PROPERTY = "grok.connect.pipelineFetch";
+    private static final String PIPELINE_PROPERTY_VALUE = System.getProperty(PIPELINE_PROPERTY);
+    private static final int PROCESSORS = Runtime.getRuntime().availableProcessors();
+    static boolean PIPELINE = pipelineEnabled(PIPELINE_PROPERTY_VALUE, PROCESSORS);
     private final Session session;
     private final boolean skipLogging;
     private CompletableFuture<Frame> completableFuture;
@@ -60,6 +63,15 @@ public class SessionHandler {
     private QueryManager queryManager;
     private MutationManager mutationManager;
     private boolean completedOk = false;
+
+    static boolean pipelineEnabled(String property, int processors) {
+        return property == null ? processors > 1 : Boolean.parseBoolean(property);
+    }
+
+    public static void logPipelineFetch() {
+        LOGGER.info("Fetch pipeline {} ({} processors, {}={})", PIPELINE ? "on" : "off", PROCESSORS, PIPELINE_PROPERTY,
+                PIPELINE_PROPERTY_VALUE == null ? "unset" : PIPELINE_PROPERTY_VALUE);
+    }
 
     SessionHandler(Session session, boolean skipLog) {
         this.session = session;

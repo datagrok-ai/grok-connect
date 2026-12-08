@@ -11,6 +11,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 import serialization.BigIntColumn;
 import serialization.DataFrame;
+import serialization.StringColumn;
 import serialization.Types;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
@@ -72,6 +73,16 @@ public class QueryManagerTest {
         return df;
     }
 
+    private static DataFrame strings(int rows, int chars) {
+        StringColumn col = new StringColumn("s", rows);
+        String value = new String(new char[chars]).replace('\0', 'x');
+        for (int i = 0; i < rows; i++)
+            col.add(value);
+        DataFrame df = new DataFrame();
+        df.addColumn(col);
+        return df;
+    }
+
     @Test
     public void int8AsInt32ReadsGsonBooleanAndString() {
         Assertions.assertTrue(QueryManager.int8AsInt32(parse("{\"int8AsInt32\":true}").options));
@@ -111,13 +122,19 @@ public class QueryManagerTest {
     }
 
     @Test
-    public void fetchSizeClampsAt500000Rows() {
+    public void fetchSizeClampsAt100000Rows() {
+        Assertions.assertEquals(100000, manager("{}").getFetchSize(chunk(false), 1f));
+        Assertions.assertEquals(100000, manager("{\"connectFetchSize\":\"100 MB\"}").getFetchSize(chunk(false), 1f));
+    }
+
+    @Test
+    public void fetchSizeFollowsTheLargerOfHeapAndWireBytesPerRow() {
         QueryManager m = manager("{}");
-        m.reportSerialized(100, 100);
-        Assertions.assertEquals(500000, m.getFetchSize(chunk(false), m.getWireBytesPerRow()), "1 B/row -> 10 MB target = 10M rows, clamped");
-        m.reportSerialized(100, 1);
-        Assertions.assertEquals(100000, m.getFetchSize(chunk(false), m.getWireBytesPerRow()), "100 B/row -> 100K rows, not clamped");
-        Assertions.assertEquals(100000, m.getFetchSize(chunk(false), 100f), "the caller's snapshot wins over the field");
+        DataFrame df = strings(1000, 92);
+        Assertions.assertEquals(50000, m.getFetchSize(df, 0), "200 B/row in heap");
+        Assertions.assertEquals(50000, m.getFetchSize(df, 20f), "20 B/row on the wire");
+        m.reportSerialized(1_000_000, 1000);
+        Assertions.assertEquals(25000, m.getFetchSize(df, 400f), "400 B/row on the wire, the caller's snapshot over the field");
     }
 
     @ParameterizedTest

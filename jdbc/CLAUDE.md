@@ -307,8 +307,8 @@ pool task per chunk does fetch + serialize (the previous sequencing; the bytes a
 
 - Fetch sizing: the WS thread snapshots `QueryManager.getWireBytesPerRow()` (serialized bytes/row
   of the last chunk `serialize` reported) when it schedules a fetch and passes it as
-  `getSubDF(n, wireBytesPerRow)`, which sizes the chunk after n from it (`memoryInBytes()/rowCount`
-  only while it is 0) — so the size does not depend on which serialize happened to finish first.
+  `getSubDF(n, wireBytesPerRow)`, which sizes the chunk after n from the larger of it and
+  `memoryInBytes()/rowCount` — so the size does not depend on which serialize happened to finish first.
 - Separate data per stage: `getSubDF` for every chunk after the first calls
   `ResultSetManager.detach(nextColSize)` before reading — `DefaultResultSetManager` replaces each
   column with a fresh instance of the same class (`Column.getColumnForType`, class asserted;
@@ -348,11 +348,12 @@ on the non-streaming `/query` path):
 |-----------------------------------------|---------|----------------------------------------------------------------------------------------------------------------------------------|
 | `grok.connect.advancedEncoders`         | `true`  | `IntColumn` writes `int:raw` (id 1) only — also string category indices, the bigint int mode and, in effect, datetime components |
 | `grok.connect.dateTimeComponentEncoder` | `true`  | `DateTimeColumn` writes `dateTime:microseconds` (id 3) only                                                                      |
-| `grok.connect.pipelineFetch`            | `true`  | one pool task per chunk does fetch + serialize instead of the two-stage pipeline (same bytes on the wire)                        |
+| `grok.connect.pipelineFetch`            | >1 CPU  | one pool task per chunk does fetch + serialize instead of the two-stage pipeline (same bytes on the wire)                        |
 | `grok.connect.writerLevel`              | `1`     | `2` also writes `int:bitPacked` (5), `int:delta` (6) and `string:tokens` (4), which only Datagrok 1.28+ reads                   |
 
 The encoder flags exist to roll a stand back to the pre-optimization wire bytes without a rebuild.
 `pipelineFetch` changes only task scheduling, never the bytes.
+Unset, it is on only when `availableProcessors()` > 1; the choice is logged at startup.
 
 ## Directory Structure
 
@@ -537,9 +538,8 @@ Override via query options:
 Example: `queryCall.options['connectFetchSize'] = '5 MB'` targets 5 MB chunks.
 
 Default adaptive behavior: initial 100 rows, then auto-calculated per chunk targeting
-10 MB (`MAX_CHUNK_SIZE_BYTES`) from the serialized bytes/row of the previous chunk
-(`lastWireBytesPerRow`; the in-memory estimate is used only before any chunk was serialized),
-capped at 500,000 rows (`MAX_FETCH_SIZE`).
+10 MB (`MAX_CHUNK_SIZE_BYTES`) from the larger of the previous chunk's in-heap and serialized
+bytes/row (`lastWireBytesPerRow`), capped at 100,000 rows (`MAX_FETCH_SIZE`).
 
 ## Runtime Configuration
 

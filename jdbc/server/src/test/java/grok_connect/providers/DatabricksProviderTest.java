@@ -5,6 +5,7 @@ import grok_connect.connectors_info.DataConnection;
 import grok_connect.connectors_info.DbCredentials;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -27,6 +28,21 @@ class DatabricksProviderTest {
         conn.parameters.put(DbCredentials.SCHEMA, "sales");
         Assertions.assertTrue(provider.getConnectionStringImpl(conn).endsWith(":443/sales"));
         Assertions.assertNull(provider.getProperties(conn).getProperty("ConnSchema"));
+    }
+
+    private static String downloadThreads(String httpPath, String connString) {
+        DataConnection conn = connection("t", httpPath, "main");
+        if (connString != null)
+            conn.parameters.put(DbCredentials.CONNECTION_STRING, connString);
+        return new DatabricksProvider().getProperties(conn).getProperty("MaxResultFileDownloadThreads");
+    }
+
+    @Test
+    void resultFileDownloadThreadsDefaultTo10UnlessTheUrlSetsThem() {
+        Assertions.assertEquals("10", downloadThreads("/sql/1.0/warehouses/w1", null));
+        Assertions.assertEquals("10", downloadThreads("/sql/1.0/warehouses/MaxResultFileDownloadThreadsX", null));
+        Assertions.assertNull(downloadThreads("/sql/1.0/warehouses/w1;maxResultFileDownloadThreads = 4", null));
+        Assertions.assertNull(downloadThreads(null, "jdbc:databricks://h:443/default;httpPath=/x;MaxResultFileDownloadThreads=4"));
     }
 
     // The two views with the columns Unity Catalog documents, in SQLite: the query itself is run, not read
@@ -93,5 +109,86 @@ class DatabricksProviderTest {
                 "sales orders_customer_fk orders.customer_id -> customers.customer_id",
                 "sales shipments_line_fk shipments.line_no -> order_lines.line_no",
                 "sales shipments_line_fk shipments.order_id -> order_lines.order_id"), foreignKeys(null));
+    }
+
+    private static DataConnection connection(String token, String httpPath, String catalog) {
+        DataConnection conn = new DataConnection();
+        conn.credentials = new Credentials();
+        conn.parameters.put("workspaceURL", "dbc-1.cloud.databricks.com");
+        conn.parameters.put("httpPath", httpPath);
+        conn.parameters.put(DbCredentials.DB, catalog);
+        conn.credentials.parameters.put("token", token);
+        return conn;
+    }
+
+    private static DataConnection connection() {
+        return connection("a", "/sql/1.0/warehouses/w1", "main");
+    }
+
+    private static Connection catalogs(String... names) throws SQLException {
+        Connection db = Mockito.mock(Connection.class);
+        Statement st = Mockito.mock(Statement.class);
+        Mockito.when(db.createStatement()).thenReturn(st);
+        Mockito.when(st.executeQuery(Mockito.anyString())).thenThrow(new SQLException("[INSUFFICIENT_PERMISSIONS]"));
+        if (names.length > 0)
+            Mockito.doAnswer(call -> catalogRows(names)).when(st).executeQuery("SHOW CATALOGS");
+        return db;
+    }
+
+    private static ResultSet catalogRows(String... names) throws SQLException {
+        ResultSet rs = Mockito.mock(ResultSet.class);
+        int[] row = {-1};
+        Mockito.when(rs.next()).thenAnswer(i -> ++row[0] < names.length);
+        Mockito.when(rs.getString(1)).thenAnswer(i -> names[row[0]]);
+        return rs;
+    }
+
+    @Test
+    void unityCatalogIsDetectedOncePerConnection() throws SQLException {
+        DatabricksProvider provider = new DatabricksProvider();
+        Connection db = catalogs("main", "system");
+        DataConnection withSchema = connection();
+        withSchema.parameters.put(DbCredentials.SCHEMA, "sales");
+        Assertions.assertEquals(Boolean.TRUE, provider.isUnityCatalog(connection(), db));
+        Assertions.assertEquals(Boolean.TRUE, provider.isUnityCatalog(withSchema, db));
+        Mockito.verify(db, Mockito.times(1)).createStatement();
+
+        Assertions.assertEquals(Boolean.TRUE, provider.isUnityCatalog(connection("b", "/sql/1.0/warehouses/w1", "main"), db));
+        Mockito.verify(db, Mockito.times(1)).createStatement();
+
+        for (DataConnection other : new DataConnection[] {connection("a", "/sql/1.0/warehouses/w2", "main"),
+                connection("a", "/sql/1.0/warehouses/w1", "dev")}) {
+            Connection probed = catalogs("system");
+            provider.isUnityCatalog(other, probed);
+            Mockito.verify(probed, Mockito.times(1)).createStatement();
+        }
+    }
+
+    @Test
+    void unityCatalogCacheKeepsRecentlyUsedConnections() throws SQLException {
+        DatabricksProvider provider = new DatabricksProvider();
+        Connection db = catalogs("system");
+        DataConnection first = connection("a", "/w/0", "main");
+        provider.isUnityCatalog(first, db);
+        for (int i = 1; i <= 256; i++) {
+            provider.isUnityCatalog(first, db);
+            provider.isUnityCatalog(connection("a", "/w/" + i, "main"), db);
+        }
+        provider.isUnityCatalog(first, db);
+        Mockito.verify(db, Mockito.times(257)).createStatement();
+    }
+
+    @Test
+    void legacyAndInconclusiveAnswersAreNotKept() throws SQLException {
+        DatabricksProvider provider = new DatabricksProvider();
+        Connection legacy = catalogs("hive_metastore");
+        Assertions.assertEquals(Boolean.FALSE, provider.isUnityCatalog(connection(), legacy));
+        Assertions.assertEquals(Boolean.FALSE, provider.isUnityCatalog(connection(), legacy));
+        Mockito.verify(legacy, Mockito.times(2)).createStatement();
+
+        Connection failing = catalogs();
+        Assertions.assertNull(provider.isUnityCatalog(connection(), failing));
+        Assertions.assertNull(provider.isUnityCatalog(connection(), failing));
+        Mockito.verify(failing, Mockito.times(6)).createStatement();
     }
 }
