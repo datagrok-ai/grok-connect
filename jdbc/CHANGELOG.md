@@ -1,5 +1,11 @@
 # Grok Connect changelog
 
+# v.next
+
+* Java 25: grok_connect and grok_connect_extended are compiled for and run on Java 25 (Eclipse Temurin 25 JRE on the same minimal Alpine root; the builder is `maven:3.9-eclipse-temurin-25` instead of `datagrok/openjdk:8`). Kotlin 1.6.21 → 2.5.0, Mockito 4 → 5, compiler/shade/surefire plugins updated. The JVM switches the Java 8 era drivers need (`--add-opens`, native access) live in `jvm.options`, which the image entrypoint, `grok_connect.sh` / `.cmd` and the tests share. Building from source now needs JDK 25. The image smoke test drives SQLite and Athena through the new `grok_connect.utils.JdbcProbe` class (Nashorn is gone from the JDK)
+* MongoDB on Java 25: the driver runs its queries on the standalone Nashorn engine (`org.openjdk.nashorn`), since the JDK no longer has one
+* Fixed: several first connections to different databases arriving together right after a start could hang forever (driver loading deadlocked); the drivers are now loaded once at startup
+
 # 2.8.13
 
 * Fixed: Hive and Hive2 (a Spark Thrift server too) quoted names with SQL Server brackets, so a table opened from the Browse tree failed with `Syntax error at or near '['`; they now use backticks

@@ -35,6 +35,7 @@ import java.nio.file.Paths;
 import java.util.Objects;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@Disabled("The vertica/vertica-ce image is no longer on Docker Hub")
 @Testcontainers
 class VerticaDataProviderTest {
     private static final Provider type = Provider.VERTICA;

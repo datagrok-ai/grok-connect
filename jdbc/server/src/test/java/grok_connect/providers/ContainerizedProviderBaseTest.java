@@ -20,6 +20,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.opentest4j.TestAbortedException;
+import org.testcontainers.containers.ContainerFetchException;
+import org.testcontainers.containers.ContainerLaunchException;
 import org.testcontainers.containers.JdbcDatabaseContainer;
 
 /**
@@ -37,7 +40,13 @@ public abstract class ContainerizedProviderBaseTest {
     protected DataFrameComparator dataFrameComparator;
 
     protected ContainerizedProviderBaseTest(Provider type) {
-        this.container = type.getContainer();
+        try {
+            this.container = type.getContainer();
+        } catch (ContainerLaunchException | ContainerFetchException e) {
+            // no database to test against (image gone from the registry, container that cannot
+            // start on this host): report the class as skipped instead of failing the build
+            throw new TestAbortedException("Database container did not start: " + e.getMessage(), e);
+        }
         this.type = type;
         dataFrameComparator = new DataFrameComparator();
     }
