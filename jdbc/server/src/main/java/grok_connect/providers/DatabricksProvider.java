@@ -16,6 +16,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.*;
 import java.util.*;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @SuppressWarnings({"SqlDialectInspection", "SqlNoDataSourceInspection"})
@@ -40,9 +41,16 @@ public class DatabricksProvider extends JdbcDataProvider {
     private static final String AZURE_DATABRICKS_APP_ID =
             "2ff814a6-3304-4ab8-85cb-cd0e6f879c1d";
 
-    private static final String DOWNLOAD_THREADS = "MaxResultFileDownloadThreads";
+    // The open-source driver (3.x) sizes its result-file downloads with cloudFetchThreadPoolSize and ignores the
+    // Simba-era MaxResultFileDownloadThreads, which saved connection strings may still carry.
+    private static final String DOWNLOAD_THREADS = "cloudFetchThreadPoolSize";
     private static final String DEFAULT_DOWNLOAD_THREADS = "10";
     private static final Pattern DOWNLOAD_THREADS_IN_URL = Pattern.compile("(?i)[;?&/]\\s*" + DOWNLOAD_THREADS + "\\s*=");
+    private static final Pattern LEGACY_DOWNLOAD_THREADS_IN_URL =
+            Pattern.compile("(?i)[;?&/]\\s*MaxResultFileDownloadThreads\\s*=\\s*(\\d+)");
+    // On by default in the driver: usage reports go to Databricks unless the connection string turns them on.
+    private static final String TELEMETRY = "EnableTelemetry";
+    private static final Pattern TELEMETRY_IN_URL = Pattern.compile("(?i)[;?&/]\\s*" + TELEMETRY + "\\s*=");
 
     private static final int UNITY_CATALOG_CACHE_SIZE = 256;
     private final Map<String, Boolean> unityCatalogConnections = Collections.synchronizedMap(
@@ -158,8 +166,14 @@ public class DatabricksProvider extends JdbcDataProvider {
         }
 
         String url = getConnectionString(conn);
-        if (url == null || !DOWNLOAD_THREADS_IN_URL.matcher(url).find())
-            properties.setProperty(DOWNLOAD_THREADS, DEFAULT_DOWNLOAD_THREADS);
+        if (url == null)
+            url = "";
+        if (!DOWNLOAD_THREADS_IN_URL.matcher(url).find()) {
+            Matcher legacy = LEGACY_DOWNLOAD_THREADS_IN_URL.matcher(url);
+            properties.setProperty(DOWNLOAD_THREADS, legacy.find() ? legacy.group(1) : DEFAULT_DOWNLOAD_THREADS);
+        }
+        if (!TELEMETRY_IN_URL.matcher(url).find())
+            properties.setProperty(TELEMETRY, "0");
 
         return properties;
     }

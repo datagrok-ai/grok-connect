@@ -30,19 +30,36 @@ class DatabricksProviderTest {
         Assertions.assertNull(provider.getProperties(conn).getProperty("ConnSchema"));
     }
 
-    private static String downloadThreads(String httpPath, String connString) {
+    private static java.util.Properties properties(String httpPath, String connString) {
         DataConnection conn = connection("t", httpPath, "main");
         if (connString != null)
             conn.parameters.put(DbCredentials.CONNECTION_STRING, connString);
-        return new DatabricksProvider().getProperties(conn).getProperty("MaxResultFileDownloadThreads");
+        return new DatabricksProvider().getProperties(conn);
+    }
+
+    private static String downloadThreads(String httpPath, String connString) {
+        return properties(httpPath, connString).getProperty("cloudFetchThreadPoolSize");
     }
 
     @Test
     void resultFileDownloadThreadsDefaultTo10UnlessTheUrlSetsThem() {
         Assertions.assertEquals("10", downloadThreads("/sql/1.0/warehouses/w1", null));
-        Assertions.assertEquals("10", downloadThreads("/sql/1.0/warehouses/MaxResultFileDownloadThreadsX", null));
-        Assertions.assertNull(downloadThreads("/sql/1.0/warehouses/w1;maxResultFileDownloadThreads = 4", null));
-        Assertions.assertNull(downloadThreads(null, "jdbc:databricks://h:443/default;httpPath=/x;MaxResultFileDownloadThreads=4"));
+        Assertions.assertEquals("10", downloadThreads("/sql/1.0/warehouses/cloudFetchThreadPoolSizeX", null));
+        Assertions.assertNull(downloadThreads("/sql/1.0/warehouses/w1;CloudFetchThreadPoolSize = 4", null));
+        Assertions.assertNull(downloadThreads(null, "jdbc:databricks://h:443/default;httpPath=/x;cloudFetchThreadPoolSize=4"));
+    }
+
+    @Test
+    void theSimbaDownloadThreadsSettingCarriesOver() {
+        Assertions.assertEquals("4", downloadThreads("/sql/1.0/warehouses/w1;maxResultFileDownloadThreads = 4", null));
+        Assertions.assertEquals("4", downloadThreads(null, "jdbc:databricks://h:443/default;httpPath=/x;MaxResultFileDownloadThreads=4"));
+        Assertions.assertNull(properties("/sql/1.0/warehouses/w1", null).getProperty("MaxResultFileDownloadThreads"));
+    }
+
+    @Test
+    void telemetryIsOffUnlessTheUrlSetsIt() {
+        Assertions.assertEquals("0", properties("/sql/1.0/warehouses/w1", null).getProperty("EnableTelemetry"));
+        Assertions.assertNull(properties(null, "jdbc:databricks://h:443/default;httpPath=/x;EnableTelemetry=1").getProperty("EnableTelemetry"));
     }
 
     // The two views with the columns Unity Catalog documents, in SQLite: the query itself is run, not read
