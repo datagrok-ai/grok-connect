@@ -1,5 +1,11 @@
 # Grok Connect changelog
 
+# 3.0.1
+
+* Security (grok_connect_extended): Amazon Neptune JDBC driver 3.0.3 is now built from its Maven Central jar by the new `neptune` module instead of shipping AWS's `-all.jar`, with the same class relocations and patched dependencies: Netty 4.1.94/4.1.101 → 4.1.142 (including the copy inside the Neo4j driver, 4.4.12 → 4.4.28; CVE-2026-75595 and the other Netty CVEs), Jackson 2.14.1 → 2.18.13, TinkerPop's shaded Jackson 2.14.0 → 2.18.12 (gremlin-shaded 3.7.8), Jena 3.17.0 → 4.2.0 (CVE-2021-39239), Guava 33.7.2, protobuf 3.25.9, commons-compress 1.28.0, commons-io 2.22.0, commons-beanutils 1.11.0, HttpComponents 5.4.3, json-smart 2.5.2; ion-java 1.0.2 (unused by the SigV4 signer) is dropped
+* Security (grok_connect_extended): Cloudera Impala JDBC 2.6.30 → 2.6.44 (bundled Jackson 2.13.4 → 2.21.8)
+* Security: gRPC 1.67.1 → 1.86.0 in `lib/` for BigQuery (grpc-netty-shaded, CVE-2025-55163), protobuf-java 3.25.5 → 3.25.9 there. The server jar no longer bundles gRPC 1.51.0 from the Hive metastore client: first on the classpath, it had replaced the `lib/` gRPC that BigQuery's Storage Read API runs on, and no scanner saw it (gRPC jars carry no `pom.properties`)
+
 # 3.0.0
 
 * Java 25: grok_connect and grok_connect_extended are compiled for and run on Java 25 (Eclipse Temurin 25 JRE on the same minimal Alpine root; the builder is `maven:3.9-eclipse-temurin-25` instead of `datagrok/openjdk:8`). Kotlin 1.6.21 → 2.5.0, Mockito 4 → 5, compiler/shade/surefire plugins updated. The JVM switches the Java 8 era drivers need (`--add-opens`, native access) live in `jvm.options`, which the image entrypoint, `grok_connect.sh` / `.cmd` and the tests share. Building from source now needs JDK 25. The image smoke test drives SQLite and Athena through the new `grok_connect.utils.JdbcProbe` class (Nashorn is gone from the JDK)
