@@ -1,6 +1,6 @@
 # Grok Connect changelog
 
-# Unreleased
+# 3.0.1
 
 * Security (grok_connect_extended): Amazon Neptune JDBC driver 3.0.3 is now built from its Maven Central jar by the new `neptune` module instead of shipping AWS's `-all.jar`, with the same class relocations and patched dependencies: Netty 4.1.94/4.1.101 → 4.1.142 (including the copy inside the Neo4j driver, 4.4.12 → 4.4.28; CVE-2026-75595 and the other Netty CVEs), Jackson 2.14.1 → 2.18.13, TinkerPop's shaded Jackson 2.14.0 → 2.18.12 (gremlin-shaded 3.7.8), Jena 3.17.0 → 4.2.0 (CVE-2021-39239), Guava 33.7.2, protobuf 3.25.9, commons-compress 1.28.0, commons-io 2.22.0, commons-beanutils 1.11.0, HttpComponents 5.4.3, json-smart 2.5.2; ion-java 1.0.2 (unused by the SigV4 signer) is dropped
 * Security (grok_connect_extended): Cloudera Impala JDBC 2.6.30 → 2.6.44 (bundled Jackson 2.13.4 → 2.21.8)
