@@ -1,5 +1,9 @@
 # Grok Connect changelog
 
+# 3.0.2
+
+* Security (grok_connect_extended): the rebuilt Amazon Neptune JDBC driver pins commons-configuration2 2.9.0 → 2.15.1 (CVE-2024-29131, CVE-2024-29133, CVE-2026-45205), commons-lang3 3.11 → 3.22.0 and commons-text 1.10.0 → 1.15.0, and drops commons-lang 2.4 (CVE-2025-48924, no 2.x fix) by moving Calcite's aggdesigner-algorithm 6.0 → 6.1, which uses commons-lang3
+
 # 3.0.1
 
 * Security (grok_connect_extended): Amazon Neptune JDBC driver 3.0.3 is now built from its Maven Central jar by the new `neptune` module instead of shipping AWS's `-all.jar`, with the same class relocations and patched dependencies: Netty 4.1.94/4.1.101 → 4.1.142 (including the copy inside the Neo4j driver, 4.4.12 → 4.4.28; CVE-2026-75595 and the other Netty CVEs), Jackson 2.14.1 → 2.18.13, TinkerPop's shaded Jackson 2.14.0 → 2.18.12 (gremlin-shaded 3.7.8), Jena 3.17.0 → 4.2.0 (CVE-2021-39239), Guava 33.7.2, protobuf 3.25.9, commons-compress 1.28.0, commons-io 2.22.0, commons-beanutils 1.11.0, HttpComponents 5.4.3, json-smart 2.5.2; ion-java 1.0.2 (unused by the SigV4 signer) is dropped
