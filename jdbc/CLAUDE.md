@@ -110,6 +110,8 @@ jdbc/
 │   ├── lib/                             # Pre-built JDBC drivers
 │   └── pom.xml
 │
+├── neptune/            # Builds server/lib/amazon-neptune-jdbc-driver-3.0.3-grok.jar (patched deps)
+│
 ├── serialization/      # Binary (d42) DataFrame serialization module: read + write
 │   ├── src/main/java/serialization/
 │   │   ├── DataFrame.java               # Columnar container; toByteArray() writes, fromByteArray() reads
@@ -577,12 +579,23 @@ Default settings (can be overridden):
   `jdk.nashorn` → `org.openjdk.nashorn`; the engine itself is the Maven dependency
   `org.openjdk.nashorn:nashorn-core`. Redo the relocation when the driver is updated.
 - Two image flavors from one codebase: `datagrok/grok_connect` (main) and `datagrok/grok_connect_extended`
-  (opt-in; ships only the CVE-quarantined drivers — Amazon Neptune 3.0.3, Cloudera Impala). The `FLAVOR`
+  (opt-in; ships only the quarantined drivers — Amazon Neptune 3.0.3, rebuilt by the `neptune` module, and Cloudera Impala 2.6.44). The `FLAVOR`
   build arg prunes `lib/`, and the `GROK_CONNECT_PROVIDERS` build arg (comma-separated `descriptor.type`
   values, empty = all) is baked into the image as `providers.conf` next to the jar — the allowlist is
   fixed at build time and cannot be changed with a runtime env var. ProviderManager also probes each
   provider's driver class and skips providers whose driver jar is absent, so `/conn` never advertises
   a provider that cannot connect.
-- JDBC drivers in `lib/` are not managed by Maven (pre-built)
+- JDBC drivers in `lib/` are not managed by Maven (pre-built), except the Neptune driver: the
+  `neptune` module shades `software.amazon.neptune:amazon-neptune-jdbc-driver:3.0.3` with the
+  upstream relocations (`shadow.*`, so `NeptuneDataProvider`'s imports stay valid) and our dependency
+  pins into `server/lib/amazon-neptune-jdbc-driver-3.0.3-grok.jar` (git-ignored; built before
+  `server`, so a lone `mvn -pl server ...` needs one `mvn -pl neptune package` first). Bump a
+  Neptune dependency in `neptune/pom.xml`. Shaded jars keep each dependency's `pom.properties`, and
+  the first copy of a path wins: gremlin-shaded's Jackson `pom.properties` masks the real Jackson one.
+- `grok_connect.jar` comes first on the classpath, so any class it shades (unrelocated) wins over
+  the same class in `lib/`. gRPC is built with Gradle and its jars carry no `pom.properties`, so a
+  copy shaded into the server jar is invisible to scanners: check `unzip -l` before trusting a
+  `lib/` bump (the Hive metastore client's gRPC 1.51 shadowed BigQuery's `lib/` gRPC until it was
+  excluded).
 - Kotlin is used only for SAP HANA provider and utilities
 - TestContainers tests require Docker to be running

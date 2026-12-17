@@ -398,9 +398,10 @@
         <dependency>
             <groupId>software.amazon.neptune</groupId>
             <artifactId>amazon-neptune-jdbc-driver</artifactId>
-            <version>3.0.0</version>
+            <version>3.0.3</version>
             <scope>system</scope>
-            <systemPath>${project.basedir}/lib/amazon-neptune-jdbc-driver-3.0.3-all.jar</systemPath>
+            <!-- built by the neptune module -->
+            <systemPath>${project.basedir}/lib/amazon-neptune-jdbc-driver-3.0.3-grok.jar</systemPath>
         </dependency>
 
         <dependency>
@@ -444,7 +445,7 @@
         <dependency>
             <groupId>com.cloudera</groupId>
             <artifactId>impala</artifactId>
-            <version>2.6.30</version>
+            <version>2.6.44</version>
             <scope>system</scope>
             <systemPath>${project.basedir}/lib/ImpalaJDBC42.jar</systemPath>
         </dependency>
@@ -825,6 +826,13 @@
                                  The unshaded hadoop-common 3.4.3 below is the one to use. -->
                     <groupId>org.apache.hadoop</groupId>
                     <artifactId>hadoop-client-api</artifactId>
+                </exclusion>
+                <exclusion> <!-- gRPC 1.51 is only for the metastore's own gRPC service, which the Hive
+                                 JDBC driver never opens. Shaded into this jar (first on the classpath)
+                                 it replaced the lib/ gRPC that BigQuery runs on, and scanners could
+                                 not see it: gRPC jars carry no pom.properties. -->
+                    <groupId>io.grpc</groupId>
+                    <artifactId>*</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>

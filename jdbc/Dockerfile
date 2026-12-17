@@ -12,6 +12,7 @@ ARG GROK_CONNECT_SOURCE_DIR=.
 COPY $GROK_CONNECT_SOURCE_DIR/pom.xml /tmp/connectors/pom.xml
 COPY $GROK_CONNECT_SOURCE_DIR/server/pom.xml /tmp/connectors/server/pom.xml
 COPY $GROK_CONNECT_SOURCE_DIR/serialization/pom.xml /tmp/connectors/serialization/pom.xml
+COPY $GROK_CONNECT_SOURCE_DIR/neptune/pom.xml /tmp/connectors/neptune/pom.xml
 
 WORKDIR /tmp/connectors
 RUN mvn dependency:go-offline --fail-never
@@ -34,7 +35,7 @@ RUN set -ex ; \
 ARG FLAVOR=main
 ARG GROK_CONNECT_PROVIDERS=""
 RUN set -ex ; \
-    EXTENDED_JARS="amazon-neptune-jdbc-driver-3.0.3-all.jar ImpalaJDBC42.jar" ; \
+    EXTENDED_JARS="amazon-neptune-jdbc-driver-3.0.3-grok.jar ImpalaJDBC42.jar" ; \
     printf '%s\n' "${GROK_CONNECT_PROVIDERS}" > ${GROK_CONNECT_DIR}/providers.conf ; \
     cd ${GROK_CONNECT_DIR}/lib ; \
     if [ "$FLAVOR" = "extended" ] ; then \

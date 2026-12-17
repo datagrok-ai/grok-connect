@@ -19,6 +19,8 @@
     </properties>
 
     <modules>
+        <!-- before server: it writes server/lib/amazon-neptune-jdbc-driver-3.0.3-grok.jar -->
+        <module>neptune</module>
         <module>server</module>
         <module>serialization</module>
     </modules>

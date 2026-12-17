@@ -1,0 +1,234 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- Amazon Neptune JDBC driver 3.0.3 (the last release, 2024-03) rebuilt from its Maven Central
+         jar with patched dependencies. AWS's -all.jar bundles Netty 4.1.94/4.1.101, Jackson 2.14,
+         Guava 31, commons-compress 1.20 and more, all with known CVEs. This module shades the same
+         driver with the same relocations as the upstream shadowJar (build.gradle at v3.0.3), so
+         class names (shadow.org.neo4j..., shadow.io.netty...) do not change, into
+         server/lib/amazon-neptune-jdbc-driver-3.0.3-grok.jar. Only the extended image ships it. -->
+    <artifactId>neptune-jdbc</artifactId>
+    <version>3.0.3</version>
+    <packaging>jar</packaging>
+
+    <parent>
+        <groupId>connectors</groupId>
+        <artifactId>build</artifactId>
+        <version>3.0.0</version>
+    </parent>
+
+    <properties>
+        <jena.version>4.2.0</jena.version>
+        <neptune.jar>${project.basedir}/../server/lib/amazon-neptune-jdbc-driver-3.0.3-grok.jar</neptune.jar>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>io.netty</groupId>
+                <artifactId>netty-bom</artifactId>
+                <version>4.1.142.Final</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>com.fasterxml.jackson</groupId>
+                <artifactId>jackson-bom</artifactId>
+                <version>2.18.13</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <!-- 4.4.12 embeds its own relocated Netty 4.1.94 (CVE-2026-75595 and more); 4.4.28 embeds 4.1.142 -->
+            <dependency>
+                <groupId>org.neo4j.driver</groupId>
+                <artifactId>neo4j-java-driver</artifactId>
+                <version>4.4.28</version>
+            </dependency>
+            <!-- gremlin-shaded carries TinkerPop's relocated Jackson (GraphSON): 2.14.0 in 3.6.4, 2.18.12 in
+                 3.7.8. Its kryo-shaded and minlog are the same in both, and gremlin-core 3.6.4 only
+                 needs Jackson 2.x API -->
+            <dependency>
+                <groupId>org.apache.tinkerpop</groupId>
+                <artifactId>gremlin-shaded</artifactId>
+                <version>3.7.8</version>
+            </dependency>
+            <!-- CVE-2021-39239 (XXE): fixed in 4.2.0, the last Jena that still talks Apache HttpClient 4
+                 like the driver's SPARQL code -->
+            <dependency>
+                <groupId>org.apache.jena</groupId>
+                <artifactId>jena-arq</artifactId>
+                <version>${jena.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.jena</groupId>
+                <artifactId>jena-core</artifactId>
+                <version>${jena.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.jena</groupId>
+                <artifactId>jena-base</artifactId>
+                <version>${jena.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.jena</groupId>
+                <artifactId>jena-iri</artifactId>
+                <version>${jena.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.jena</groupId>
+                <artifactId>jena-shaded-guava</artifactId>
+                <version>${jena.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.jena</groupId>
+                <artifactId>jena-rdfconnection</artifactId>
+                <version>${jena.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.google.guava</groupId>
+                <artifactId>guava</artifactId>
+                <version>33.7.2-jre</version>
+            </dependency>
+            <dependency>
+                <groupId>com.google.protobuf</groupId>
+                <artifactId>protobuf-java</artifactId>
+                <version>3.25.9</version>
+            </dependency>
+            <dependency>
+                <groupId>commons-beanutils</groupId>
+                <artifactId>commons-beanutils</artifactId>
+                <version>1.11.0</version>
+            </dependency>
+            <dependency>
+                <groupId>commons-io</groupId>
+                <artifactId>commons-io</artifactId>
+                <version>2.22.0</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-compress</artifactId>
+                <version>1.28.0</version>
+            </dependency>
+            <!-- HttpComponents 5 is not relocated, so grok_connect.jar's copy (first on the classpath)
+                 is the one that runs: keep the versions equal -->
+            <dependency>
+                <groupId>org.apache.httpcomponents.client5</groupId>
+                <artifactId>httpclient5</artifactId>
+                <version>5.6.3</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.httpcomponents.core5</groupId>
+                <artifactId>httpcore5</artifactId>
+                <version>5.4.3</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.httpcomponents.core5</groupId>
+                <artifactId>httpcore5-h2</artifactId>
+                <version>5.4.3</version>
+            </dependency>
+            <dependency>
+                <groupId>net.minidev</groupId>
+                <artifactId>json-smart</artifactId>
+                <version>2.5.2</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <dependency>
+            <groupId>software.amazon.neptune</groupId>
+            <artifactId>amazon-neptune-jdbc-driver</artifactId>
+            <version>3.0.3</version>
+            <exclusions>
+                <!-- ion-java 1.0.2 (CVE-2024-21634) comes with aws-java-sdk-core and serves only the
+                     SDK's Ion wire protocol; the driver uses the SDK to sign requests (SigV4) -->
+                <exclusion>
+                    <groupId>software.amazon.ion</groupId>
+                    <artifactId>ion-java</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.6.2</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                        <configuration>
+                            <outputFile>${neptune.jar}</outputFile>
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <transformers>
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                            </transformers>
+                            <filters>
+                                <filter>
+                                    <artifact>*:*</artifact>
+                                    <excludes>
+                                        <exclude>META-INF/*.SF</exclude>
+                                        <exclude>META-INF/*.DSA</exclude>
+                                        <exclude>META-INF/*.RSA</exclude>
+                                        <exclude>module-info.class</exclude>
+                                        <exclude>META-INF/versions/*/module-info.class</exclude>
+                                        <!-- as upstream: the driver must not register extra JDBC drivers -->
+                                        <exclude>org/apache/calcite/avatica/remote/Driver*</exclude>
+                                        <exclude>org/apache/commons/dbcp2/PoolingDriver*</exclude>
+                                    </excludes>
+                                </filter>
+                            </filters>
+                            <!-- upstream's list; 'javax', 'org.apache.log4j', 'org.codehaus', Jackson and
+                                 HttpComponents 5 stay where they are, as in AWS's jar -->
+                            <relocations>
+                                <relocation><pattern>org.yaml</pattern><shadedPattern>shadow.org.yaml</shadedPattern></relocation>
+                                <relocation><pattern>org.twilmes</pattern><shadedPattern>shadow.org.twilmes</shadedPattern></relocation>
+                                <relocation><pattern>org.reactivestreams</pattern><shadedPattern>shadow.org.reactivestreams</shadedPattern></relocation>
+                                <relocation><pattern>org.pentaho</pattern><shadedPattern>shadow.org.pentaho</shadedPattern></relocation>
+                                <relocation><pattern>org.objectweb</pattern><shadedPattern>shadow.org.objectweb</shadedPattern></relocation>
+                                <relocation><pattern>org.neo4j</pattern><shadedPattern>shadow.org.neo4j</shadedPattern></relocation>
+                                <relocation><pattern>org.joda</pattern><shadedPattern>shadow.org.joda</shadedPattern></relocation>
+                                <relocation><pattern>org.javatuples</pattern><shadedPattern>shadow.org.javatuples</shadedPattern></relocation>
+                                <relocation><pattern>org.checkerframework</pattern><shadedPattern>shadow.org.checkerframework</shadedPattern></relocation>
+                                <relocation><pattern>org.apiguardian</pattern><shadedPattern>shadow.org.apiguardian</shadedPattern></relocation>
+                                <relocation><pattern>org.apache.tinkerpop</pattern><shadedPattern>shadow.org.apache.tinkerpop</shadedPattern></relocation>
+                                <relocation><pattern>org.apache.thrift</pattern><shadedPattern>shadow.org.apache.thrift</shadedPattern></relocation>
+                                <relocation><pattern>org.apache.jena</pattern><shadedPattern>shadow.org.apache.jena</shadedPattern></relocation>
+                                <relocation><pattern>org.apache.ivy</pattern><shadedPattern>shadow.org.apache.ivy</shadedPattern></relocation>
+                                <relocation><pattern>org.apache.http</pattern><shadedPattern>shadow.org.apache.tinkerhttp</shadedPattern></relocation>
+                                <relocation><pattern>org.apache.groovy</pattern><shadedPattern>shadow.org.apache.groovy</shadedPattern></relocation>
+                                <relocation><pattern>org.apache.commons</pattern><shadedPattern>shadow.org.apache.commons</shadedPattern></relocation>
+                                <relocation><pattern>org.apache.calcite</pattern><shadedPattern>shadow.org.apache.calcite</shadedPattern></relocation>
+                                <relocation><pattern>net</pattern><shadedPattern>shadow.net</shadedPattern></relocation>
+                                <relocation><pattern>io</pattern><shadedPattern>shadow.io</shadedPattern></relocation>
+                                <relocation><pattern>groovyjarjarpicocli</pattern><shadedPattern>shadow.groovyjarjarpicocli</shadedPattern></relocation>
+                                <relocation><pattern>groovyjarjarasm</pattern><shadedPattern>shadow.groovyjarjarasm</shadedPattern></relocation>
+                                <relocation><pattern>groovyjarjarantlr</pattern><shadedPattern>shadow.groovyjarjarantlr</shadedPattern></relocation>
+                                <relocation><pattern>groovy</pattern><shadedPattern>shadow.groovy</shadedPattern></relocation>
+                                <relocation><pattern>com.amazon</pattern><shadedPattern>shadow.com.amazon</shadedPattern></relocation>
+                                <relocation><pattern>com.amazonaws</pattern><shadedPattern>shadow.com.amazonaws</shadedPattern></relocation>
+                                <relocation><pattern>com.carrotsearch</pattern><shadedPattern>shadow.com.carrotsearch</shadedPattern></relocation>
+                                <relocation><pattern>com.google</pattern><shadedPattern>shadow.com.google</shadedPattern></relocation>
+                                <relocation><pattern>com.ersi</pattern><shadedPattern>shadow.com.ersi</shadedPattern></relocation>
+                                <relocation><pattern>com.github</pattern><shadedPattern>shadow.com.github</shadedPattern></relocation>
+                                <relocation><pattern>com.jayway</pattern><shadedPattern>shadow.com.jayway</shadedPattern></relocation>
+                                <relocation><pattern>com.jcabi</pattern><shadedPattern>shadow.com.jcabi</shadedPattern></relocation>
+                                <relocation><pattern>com.jcraft</pattern><shadedPattern>shadow.com.jcraft</shadedPattern></relocation>
+                                <relocation><pattern>com.squareup</pattern><shadedPattern>shadow.com.squareup</shadedPattern></relocation>
+                                <relocation><pattern>com.yahoo</pattern><shadedPattern>shadow.com.yahoo</shadedPattern></relocation>
+                            </relocations>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

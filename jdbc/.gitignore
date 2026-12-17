@@ -3,3 +3,5 @@ serialization/target
 server/*.log
 dependency-reduced-pom.xml
 *.class
+server/lib/amazon-neptune-jdbc-driver-3.0.3-grok.jar
+neptune/target
