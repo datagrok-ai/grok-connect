@@ -1,5 +1,9 @@
 # Grok Connect changelog
 
+# 3.0.3
+
+* Security: rebuilt on the current Alpine packages: BusyBox 1.37.0-r35 (CVE-2026-124747, CVE-2026-38755)
+
 # 3.0.2
 
 * Security (grok_connect_extended): the rebuilt Amazon Neptune JDBC driver pins commons-configuration2 2.9.0 → 2.15.1 (CVE-2024-29131, CVE-2024-29133, CVE-2026-45205), commons-lang3 3.11 → 3.22.0 and commons-text 1.10.0 → 1.15.0, and drops commons-lang 2.4 (CVE-2025-48924, no 2.x fix) by moving Calcite's aggdesigner-algorithm 6.0 → 6.1, which uses commons-lang3
