@@ -1,5 +1,11 @@
 # Grok Connect changelog
 
+# grok_connect_adbc 0.1.4
+
+* Security: CVE-2026-111497 (Critical, Brotli decoder) fixed in the Snowflake driver: andybalholm/brotli 1.2.6 → 1.3.0
+* Security: Go toolchains 1.27.4 → 1.27.5 (Snowflake) and 1.26.11 → 1.26.12 (BigQuery) for the standard-library CVEs (CVE-2026-97044, -97047, -97048, -97049, -97050, -97053); BigQuery driver dependencies x/net 0.62.0 → 0.65.0, klauspost/compress 1.19.1 → 1.21.0 (CVE-2026-116591), x/crypto 0.61.0, x/sys 0.51.0, x/text 0.45.0
+* Security: rebuilt on the current Wolfi packages: OpenSSL 4.0.3-r8 → 4.0.4 (13 CVEs), glibc 2.44-r25 → r37
+
 # 3.0.3
 
 * Security: rebuilt on the current Alpine packages: BusyBox 1.37.0-r35 (CVE-2026-124747, CVE-2026-38755)
