@@ -34,7 +34,7 @@ RUN cargo build --release --features ffi
 # there is no newer upstream build to move to. Building here lets us pick the toolchain and
 # raise the vulnerable dependency floors; the ldflags mirror the upstream pkg/Makefile.
 # ---------------------------------------------------------------------------
-FROM golang:1.26-bookworm AS adbc-bigquery-driver
+FROM golang:1.26.12-bookworm AS adbc-bigquery-driver
 
 ARG ADBC_GO_REF=go/adbc/v1.11.0
 ARG ADBC_DRIVER_VERSION=v1.11.0
@@ -44,12 +44,12 @@ RUN git clone --depth 1 --branch "${ADBC_GO_REF}" https://github.com/apache/arro
 WORKDIR /adbc/go/adbc
 
 RUN go get \
-        golang.org/x/crypto@v0.58.0 \
-        golang.org/x/net@v0.62.0 \
-        golang.org/x/sys@v0.49.0 \
-        golang.org/x/text@v0.43.0 \
+        golang.org/x/crypto@v0.61.0 \
+        golang.org/x/net@v0.65.0 \
+        golang.org/x/sys@v0.51.0 \
+        golang.org/x/text@v0.45.0 \
         github.com/apache/thrift@v0.24.0 \
-        github.com/klauspost/compress@v1.19.1 \
+        github.com/klauspost/compress@v1.21.0 \
         google.golang.org/grpc@v1.83.2 \
         go.opentelemetry.io/otel@v1.47.0 \
         go.opentelemetry.io/otel/sdk@v1.47.0 \
@@ -75,7 +75,7 @@ RUN mkdir -p /drivers && cd pkg \
 # in gosnowflake/v2 2.2.0); this one is on v2. It exports the same AdbcDriverSnowflakeInit
 # entrypoint the adbc_snowflake crate loads. Tags and ldflags mirror its adbc-make build.
 # ---------------------------------------------------------------------------
-FROM golang:1.27-bookworm AS adbc-snowflake-driver
+FROM golang:1.27.5-bookworm AS adbc-snowflake-driver
 
 ARG ADBC_SNOWFLAKE_REF=go/v1.15.1
 ARG ADBC_SNOWFLAKE_VERSION=v1.15.1
@@ -84,7 +84,7 @@ RUN git clone --depth 1 --branch "${ADBC_SNOWFLAKE_REF}" https://github.com/adbc
 
 WORKDIR /snowflake/go
 
-RUN go get golang.org/x/net@v0.62.0 && go mod tidy
+RUN go get golang.org/x/net@v0.65.0 github.com/andybalholm/brotli@v1.3.0 && go mod tidy
 
 RUN mkdir -p /drivers \
     && go build -buildvcs=false -tags driverlib,timetzdata,minicore_disabled -buildmode=c-shared \
