@@ -242,6 +242,39 @@ public class StrzTest {
         Assertions.assertThrows(Strz.FormatException.class, () -> Strz.open(new byte[0]));
     }
 
+    // n empty strings, 255 a block: no tokens, no bits, END the one code.
+    private static byte[] emptyStrings(long n) {
+        int nb = (int) ((n + 254) / 255);
+        byte[] lens = {0x10, (byte) 0xFF, 0, 0};
+        byte[] b = new byte[64 + 5 * nb + 4 + lens.length];
+        ByteBuffer bb = ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        bb.put(0, "STRZ".getBytes(StandardCharsets.US_ASCII)).put(4, (byte) 1).putInt(8, (int) n).putInt(12, nb)
+                .putInt(36, lens.length);
+        Arrays.fill(b, 64 + 4 * (nb + 1), 64 + 5 * (nb + 1) - 1, (byte) 255);
+        b[64 + 5 * (nb + 1) - 2] = (byte) (n - 255L * (nb - 1));
+        bb.put(b.length - lens.length, lens);
+        return b;
+    }
+
+    // Empty strings take no bits: 2^31 of them fit a 42 MB blob, one past a Java index.
+    @Test
+    public void stringCountsPastAnIntAreRefused() {
+        Strz small = Strz.open(emptyStrings(1000));
+        Assertions.assertEquals(1000, small.size());
+        Assertions.assertEquals("", small.get(999));
+        Strz most = Strz.open(emptyStrings(Integer.MAX_VALUE));
+        Assertions.assertEquals(Integer.MAX_VALUE, most.size());
+        Assertions.assertEquals("", most.get(Integer.MAX_VALUE - 1));
+        Strz.FormatException e = Assertions.assertThrows(Strz.FormatException.class,
+                () -> Strz.open(emptyStrings(1L << 31)));
+        Assertions.assertTrue(e.getMessage().contains("over 2^31 - 1"), e.getMessage());
+        // a forged count on a small blob: refused for the count, before the blocks are read
+        byte[] forged = blob("ids");
+        ByteBuffer.wrap(forged).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(8, (int) 0xFFFFFFFFL);
+        e = Assertions.assertThrows(Strz.FormatException.class, () -> Strz.open(forged));
+        Assertions.assertTrue(e.getMessage().contains("over 2^31 - 1"), e.getMessage());
+    }
+
     private static int le32(byte[] b, int i) {
         return java.nio.ByteBuffer.wrap(b, i, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
     }

@@ -189,7 +189,10 @@ public final class Strz {
         // section sizes add up to the blob exactly (each is under 2^34, the sum cannot overflow)
         if (HEADER + 4 * (nb + 1) + nb + k + dictLen + lensLen + bitsLen != len)
             throw bad("section sizes do not add up to the blob");
-        // from here every count fits an int: its section lies inside the blob
+        // empty strings take no bits: a blob of 42 MB holds 2^31 of them, past a Java index
+        if (n > Integer.MAX_VALUE)
+            throw new FormatException("unsupported: " + n + " strings, over 2^31 - 1");
+        // from here every count fits an int: its section lies inside the blob, or it was checked
         int nbi = (int) nb, ni = (int) n;
         int p = from + HEADER;
         int rowsAt = p + 4 * (nbi + 1);
