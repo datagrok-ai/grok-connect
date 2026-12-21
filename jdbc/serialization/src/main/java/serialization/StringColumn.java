@@ -114,6 +114,9 @@ public class StringColumn extends AbstractColumn<String> {
             case 4: // tokens: literal / int / long-int / string parts (GROK-20761).
                 cats = serialization.codecs.StringTokens.decode(buf, name);
                 break;
+            case 5: // strz: compressed sorted categories (writer level 3; decode only in Java).
+                cats = decodeStrz(buf, name);
+                break;
             default:
                 throw new RuntimeException("decoding " + name + ": string encoder " + id + " not supported");
         }
@@ -121,6 +124,36 @@ public class StringColumn extends AbstractColumn<String> {
         IntColumn intCol = new IntColumn("", 0);
         intCol.decode(buf);
         adoptDecoded(cats, (int[]) intCol.toArray());
+    }
+
+    // string:strz (id 5) up to, but not including, the trailing indices int column:
+    //   int8 version = 1, int32 emptyCatIdx (-1: no empty string; it sorts last),
+    //   int32 N, N bytes: the strz blob (serialization.codecs.Strz) of the categories in Dart order.
+    // emptyCatIdx is accepted both ways the layout can be read: the blob's last string is the
+    // empty one (emptyCatIdx = strings - 1), or the blob leaves it out (emptyCatIdx = strings, the
+    // empty category is appended). A damaged blob throws Strz.FormatException.
+    static String[] decodeStrz(BufferAccessor buf, String name) {
+        int version = buf.readInt8();
+        if (version != 1)
+            throw new RuntimeException("decoding " + name + ": string:strz version " + version + " not supported");
+        int emptyCatIdx = buf.readInt32();
+        int len = buf.readInt32();
+        if (len < 0 || len > buf.remaining())
+            throw new serialization.codecs.Strz.FormatException("decoding " + name + ": blob length " + len
+                    + ", " + buf.remaining() + " bytes left");
+        serialization.codecs.Strz strz = serialization.codecs.Strz.open(buf.array(), buf.bufPos, len);
+        buf.bufPos += len;
+        String[] cats = strz.decodeAll(true);
+        int n = cats.length;
+        if (emptyCatIdx == -1 || (emptyCatIdx == n - 1 && cats[n - 1].isEmpty()))
+            return cats;
+        if (emptyCatIdx == n) {
+            String[] all = Arrays.copyOf(cats, n + 1);
+            all[n] = "";
+            return all;
+        }
+        throw new serialization.codecs.Strz.FormatException("decoding " + name + ": empty category index "
+                + emptyCatIdx + " of " + n);
     }
 
     // Ports StringPrefixEncoder.decode (string_column_encoders.dart:99-137) up to,

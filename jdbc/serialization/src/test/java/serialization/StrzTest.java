@@ -1,0 +1,391 @@
+package serialization;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonParser;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import serialization.codecs.Strz;
+
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Random;
+import java.util.stream.Stream;
+
+// strz reader (serialization.codecs.Strz) and the string:strz d42 encoder (id 5).
+// Golden blobs under resources/strz are copies of the Rust reference fixtures (crux, ddt crate
+// tests/fixtures/strz: <name>.strz + <name>.json with the decoded "strings").
+public class StrzTest {
+    static final String[] GOLDEN = {"empty", "ids", "long_string", "one_empty_string", "proteins_copy",
+            "smiles", "smiles_level1", "unicode"};
+
+    static Stream<String> golden() {
+        return Arrays.stream(GOLDEN);
+    }
+
+    static byte[] resource(String path) {
+        try (InputStream in = StrzTest.class.getResourceAsStream(path)) {
+            Assertions.assertNotNull(in, "missing test resource " + path);
+            return in.readAllBytes();
+        } catch (java.io.IOException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    static byte[] blob(String name) {
+        return resource("/strz/" + name + ".strz");
+    }
+
+    static String[] strings(String name) {
+        JsonArray a = JsonParser.parseString(new String(resource("/strz/" + name + ".json"), StandardCharsets.UTF_8))
+                .getAsJsonObject().getAsJsonArray("strings");
+        String[] s = new String[a.size()];
+        for (int i = 0; i < s.length; i++)
+            s[i] = a.get(i).getAsString();
+        return s;
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("golden")
+    public void goldenBlobDecodes(String name) {
+        byte[] b = blob(name);
+        String[] want = strings(name);
+        Strz z = Strz.open(b);
+        Assertions.assertEquals(want.length, z.size(), name + ": size");
+        Assertions.assertArrayEquals(want, z.decodeAll(), name + ": decodeAll");
+        Assertions.assertArrayEquals(want, z.decodeAll(true), name + ": decodeAll(checked)");
+        for (int i = 0; i < want.length; i++) {
+            Assertions.assertEquals(want[i], z.get(i), name + "[" + i + "]");
+            Assertions.assertArrayEquals(want[i].getBytes(StandardCharsets.UTF_8), z.getBytes(i), name + "[" + i + "] bytes");
+        }
+        // backwards, so get() never relies on the previous call's state
+        for (int i = want.length - 1; i >= 0; i--)
+            Assertions.assertEquals(want[i], z.get(i), name + "[" + i + "] backwards");
+        z.verify();
+        long bytes = 0, utf16 = 0;
+        for (String s : want) {
+            bytes += s.getBytes(StandardCharsets.UTF_8).length;
+            utf16 += s.length();
+        }
+        Assertions.assertEquals(bytes, z.totalBytes(), name + ": total bytes");
+        Assertions.assertEquals(utf16, z.totalUtf16(), name + ": total UTF-16");
+        Assertions.assertThrows(IndexOutOfBoundsException.class, () -> z.get(want.length));
+        Assertions.assertThrows(IndexOutOfBoundsException.class, () -> z.get(-1));
+    }
+
+    @Test
+    public void opensASliceAndAByteBuffer() {
+        byte[] b = blob("unicode");
+        String[] want = strings("unicode");
+        byte[] padded = new byte[b.length + 10];
+        System.arraycopy(b, 0, padded, 7, b.length);
+        Assertions.assertArrayEquals(want, Strz.open(padded, 7, b.length).decodeAll());
+        ByteBuffer bb = ByteBuffer.wrap(padded, 7, b.length).slice();
+        Assertions.assertArrayEquals(want, Strz.open(bb).decodeAll());
+        ByteBuffer direct = ByteBuffer.allocateDirect(b.length);
+        direct.put(b).flip();
+        Assertions.assertArrayEquals(want, Strz.open(direct).decodeAll());
+        Assertions.assertEquals(0, direct.position());
+        Assertions.assertThrows(IllegalArgumentException.class, () -> Strz.open(padded, 7, padded.length));
+    }
+
+    @Test
+    public void goldenBlobsExerciseTheFormat() {
+        // the fixtures cover copies, non-ASCII, the empty string and the zero-string blob
+        Assertions.assertFalse(Strz.open(blob("unicode")).isAscii());
+        Assertions.assertTrue(Strz.open(blob("ids")).isAscii());
+        Assertions.assertEquals(0, Strz.open(blob("empty")).size());
+        Assertions.assertTrue((blob("proteins_copy")[5] & 2) != 0, "proteins_copy has the COPY flag");
+        Assertions.assertTrue(Strz.open(blob("ids")).blocks() > 1);
+    }
+
+    // ---- damaged blobs: open() throws Strz.FormatException, or decoding is total ----
+
+    // Opens [b] and, when it opens, decodes everything every way. Returns whether a
+    // FormatException was thrown; any other exception fails the test.
+    private static boolean damaged(byte[] b, String what) {
+        try {
+            Strz z = Strz.open(b);
+            z.decodeAll();
+            for (int i = 0; i < z.size(); i++)
+                z.get(i);
+            try {
+                z.decodeAll(true);
+            } catch (Strz.FormatException e) {
+                return true;
+            }
+            z.verify();
+            return false;
+        } catch (Strz.FormatException e) {
+            return true;
+        } catch (Throwable t) {
+            throw new AssertionError(what + ": " + t, t);
+        }
+    }
+
+    @Test
+    @Timeout(60)
+    public void truncatedOrExtendedBlobsThrow() {
+        int cases = 0;
+        for (String name : GOLDEN) {
+            byte[] b = blob(name);
+            for (int len = 0; len < b.length; len++) {
+                byte[] t = Arrays.copyOf(b, len);
+                Assertions.assertThrows(Strz.FormatException.class, () -> Strz.open(t), name + " cut to " + len);
+                cases++;
+            }
+            Assertions.assertThrows(Strz.FormatException.class, () -> Strz.open(Arrays.copyOf(b, b.length + 1)));
+        }
+        Assertions.assertTrue(cases > 2000, "cases " + cases);
+    }
+
+    @Test
+    @Timeout(120)
+    public void everyBitFlipIsCaughtOrDecodesTotally() {
+        int cases = 0, caught = 0;
+        for (String name : GOLDEN) {
+            byte[] b = blob(name);
+            for (int bit = 0; bit < b.length * 8; bit++) {
+                byte[] t = b.clone();
+                t[bit >> 3] ^= (byte) (1 << (bit & 7));
+                if (damaged(t, name + " bit " + bit))
+                    caught++;
+                cases++;
+            }
+        }
+        System.out.println("strz bit flips: " + caught + " of " + cases + " caught by open/decodeAll(true)/verify");
+        Assertions.assertTrue(cases > 10000);
+        // uncaught: flips that keep the strings valid UTF-8, sorted and of the same lengths (a token's
+        // bytes, block padding, the informative rows-per-block byte, ...): about 80% are caught today
+        Assertions.assertTrue(caught > cases * 0.7, caught + " of " + cases);
+    }
+
+    @Test
+    @Timeout(120)
+    public void randomDamageIsCaughtOrDecodesTotally() {
+        Random rnd = new Random(20261220);
+        int cases = 0;
+        List<byte[]> blobs = new ArrayList<>();
+        for (String name : GOLDEN)
+            blobs.add(blob(name));
+        // random bytes overwritten
+        for (int c = 0; c < 5000; c++) {
+            byte[] t = blobs.get(rnd.nextInt(blobs.size())).clone();
+            int k = 1 + rnd.nextInt(8);
+            for (int x = 0; x < k; x++)
+                t[rnd.nextInt(t.length)] = (byte) rnd.nextInt(256);
+            damaged(t, "random overwrite " + c);
+            cases++;
+        }
+        // random header fields (u8 / u16 / u32 / u64 at random offsets) over a valid body
+        for (int c = 0; c < 3000; c++) {
+            byte[] t = blobs.get(rnd.nextInt(blobs.size())).clone();
+            int at = rnd.nextInt(64);
+            int w = 1 << rnd.nextInt(4);
+            for (int x = 0; x < w && at + x < t.length; x++)
+                t[at + x] = (byte) (rnd.nextBoolean() ? rnd.nextInt(256) : (rnd.nextBoolean() ? 0xFF : 0));
+            damaged(t, "header field " + c);
+            cases++;
+        }
+        // the bit stream replaced with random bits (open succeeds: decoding must be total)
+        for (int c = 0; c < 2000; c++) {
+            int which = rnd.nextInt(blobs.size());
+            byte[] t = blobs.get(which).clone();
+            long bitsLen = (t[40] & 0xFF) | (t[41] & 0xFF) << 8 | (t[42] & 0xFF) << 16 | (long) (t[43] & 0xFF) << 24;
+            for (int x = (int) (t.length - bitsLen); x < t.length; x++)
+                t[x] = (byte) rnd.nextInt(256);
+            damaged(t, "random bits " + c);
+            cases++;
+        }
+        // random garbage behind a valid magic and version
+        for (int c = 0; c < 2000; c++) {
+            byte[] t = new byte[rnd.nextInt(400)];
+            rnd.nextBytes(t);
+            if (t.length >= 5) {
+                t[0] = 'S';
+                t[1] = 'T';
+                t[2] = 'R';
+                t[3] = 'Z';
+                t[4] = 1;
+            }
+            damaged(t, "garbage " + c);
+            cases++;
+        }
+        Assertions.assertEquals(12000, cases);
+    }
+
+    @Test
+    public void badHeadersThrow() {
+        byte[] b = blob("ids");
+        byte[] magic = b.clone();
+        magic[0] = 'X';
+        Assertions.assertThrows(Strz.FormatException.class, () -> Strz.open(magic));
+        byte[] version = b.clone();
+        version[4] = 2;
+        Assertions.assertThrows(Strz.FormatException.class, () -> Strz.open(version));
+        byte[] flags = b.clone();
+        flags[5] |= 4;
+        Assertions.assertThrows(Strz.FormatException.class, () -> Strz.open(flags));
+        byte[] reserved = b.clone();
+        reserved[60] = 1;
+        Assertions.assertThrows(Strz.FormatException.class, () -> Strz.open(reserved));
+        Assertions.assertThrows(Strz.FormatException.class, () -> Strz.open(new byte[0]));
+    }
+
+    // ---- d42 string:strz (id 5) ----
+
+    // A string column the test writes as string:strz (id 5), the layout the Dart writer uses:
+    // int8 version, int32 emptyCatIdx, int32 N + N blob bytes, then the index int column as
+    // _StringCategoriesEncoder (id 0) writes it.
+    static final class StrzColumn extends StringColumn {
+        final byte[] blob;
+        final int emptyCatIdx;
+        final int[] idxs;
+
+        StrzColumn(String name, byte[] blob, int emptyCatIdx, int[] idxs) {
+            super(name);
+            this.blob = blob;
+            this.emptyCatIdx = emptyCatIdx;
+            this.idxs = idxs;
+        }
+
+        @Override
+        public int getLength() {
+            return idxs.length;
+        }
+
+        @Override
+        public void encode(BufferAccessor buf) {
+            buf.writeInt32(5);
+            buf.writeInt8((byte) 1);
+            buf.writeInt32(emptyCatIdx);
+            buf.writeInt32(blob.length);
+            for (byte x : blob)
+                buf.writeInt8(x);
+            new IntColumn("", idxs).encode(buf);
+        }
+    }
+
+    private static int[] indexes(int cats, int rows, long seed) {
+        Random rnd = new Random(seed);
+        int[] idx = new int[rows];
+        for (int i = 0; i < rows; i++)
+            idx[i] = i < cats ? i : rnd.nextInt(cats);
+        return idx;
+    }
+
+    private static DataFrame frameWith(StrzColumn col) {
+        DataFrame df = new DataFrame();
+        df.name = "strz";
+        df.addColumn(col);
+        df.addColumn(new IntColumn("n", new Integer[col.idxs.length]));
+        df.rowCount = col.idxs.length;
+        return df;
+    }
+
+    private static void assertColumn(String[] cats, int[] idx, DataFrame df) {
+        StringColumn s = (StringColumn) df.getColumn("s");
+        Assertions.assertEquals(idx.length, s.getLength());
+        for (int i = 0; i < idx.length; i++) {
+            Assertions.assertEquals(cats[idx[i]], s.get(i), "row " + i);
+            Assertions.assertEquals(cats[idx[i]].isEmpty(), s.isNone(i), "row " + i + " none");
+        }
+        Assertions.assertEquals(idx.length, df.getColumn("n").getLength());
+    }
+
+    @Test
+    public void id5ColumnDecodes() {
+        // unicode: the empty string is the blob's last category
+        String[] cats = strings("unicode");
+        Assertions.assertEquals("", cats[cats.length - 1]);
+        int[] idx = indexes(cats.length, 1000, 1);
+        byte[] bytes = frameWith(new StrzColumn("s", blob("unicode"), cats.length - 1, idx)).toByteArray();
+        Assertions.assertEquals(5, D42DartFixtureTest.scanEncoderIds(bytes).get("s").intValue());
+        assertColumn(cats, idx, DataFrame.fromByteArray(bytes));
+
+        // ids: no empty string
+        String[] ids = strings("ids");
+        int[] idx2 = indexes(ids.length, 5000, 2);
+        assertColumn(ids, idx2, DataFrame.fromByteArray(
+                frameWith(new StrzColumn("s", blob("ids"), -1, idx2)).toByteArray()));
+
+        // ids with emptyCatIdx = strings: the blob leaves the empty category out, it is appended
+        String[] withEmpty = Arrays.copyOf(ids, ids.length + 1);
+        withEmpty[ids.length] = "";
+        int[] idx3 = indexes(withEmpty.length, 5000, 3);
+        assertColumn(withEmpty, idx3, DataFrame.fromByteArray(
+                frameWith(new StrzColumn("s", blob("ids"), ids.length, idx3)).toByteArray()));
+
+        // copies, and the zero-row column over the zero-string blob
+        String[] prot = strings("proteins_copy");
+        int[] idx4 = indexes(prot.length, 300, 4);
+        assertColumn(prot, idx4, DataFrame.fromByteArray(
+                frameWith(new StrzColumn("s", blob("proteins_copy"), -1, idx4)).toByteArray()));
+        assertColumn(new String[0], new int[0], DataFrame.fromByteArray(
+                frameWith(new StrzColumn("s", blob("empty"), -1, new int[0])).toByteArray()));
+    }
+
+    @Test
+    public void id5ColumnRejectsDamage() {
+        String[] cats = strings("smiles");
+        int[] idx = indexes(cats.length, 100, 5);
+        // a damaged blob
+        byte[] bad = blob("smiles");
+        bad[20] ^= 1;
+        byte[] d1 = frameWith(new StrzColumn("s", bad, -1, idx)).toByteArray();
+        Assertions.assertThrows(Strz.FormatException.class, () -> DataFrame.fromByteArray(d1));
+        // an empty category index that is not the last category
+        byte[] d2 = frameWith(new StrzColumn("s", blob("smiles"), 0, idx)).toByteArray();
+        Assertions.assertThrows(Strz.FormatException.class, () -> DataFrame.fromByteArray(d2));
+        // emptyCatIdx = strings - 1 while the last category is not empty
+        byte[] d3 = frameWith(new StrzColumn("s", blob("smiles"), cats.length - 1, idx)).toByteArray();
+        Assertions.assertThrows(Strz.FormatException.class, () -> DataFrame.fromByteArray(d3));
+        // a blob length past the end of the buffer
+        BufferAccessor buf = new BufferAccessor();
+        buf.writeInt32(5);
+        buf.writeInt8((byte) 1);
+        buf.writeInt32(-1);
+        buf.writeInt32(1 << 30);
+        byte[] d4 = buf.toUint8List();
+        Assertions.assertThrows(Strz.FormatException.class, () -> new StringColumn("s", 0).decode(new BufferAccessor(d4)));
+        // an unknown version
+        BufferAccessor v = new BufferAccessor();
+        v.writeInt32(5);
+        v.writeInt8((byte) 2);
+        byte[] d5 = v.toUint8List();
+        RuntimeException e = Assertions.assertThrows(RuntimeException.class,
+                () -> new StringColumn("s", 0).decode(new BufferAccessor(d5)));
+        Assertions.assertTrue(e.getMessage().contains("strz version"), e.getMessage());
+    }
+
+    // ---- the Dart-written id-5 fixture (added later by the Dart side) ----
+
+    // Skipped until src/test/resources/d42/strz-dart.d42 exists (the Dart d42 fixture generator
+    // writes it with its strz-dart.expected.json sidecar; D42DartFixtureTest then checks its
+    // values like every other fixture). Here: it decodes, and its string columns use id 5.
+    @Test
+    public void dartWrittenStrzFixtureDecodes() {
+        InputStream probe = StrzTest.class.getResourceAsStream("/d42/strz-dart.d42");
+        org.junit.jupiter.api.Assumptions.assumeTrue(probe != null,
+                "no Dart-written string:strz fixture yet (src/test/resources/d42/strz-dart.d42)");
+        byte[] bytes = resource("/d42/strz-dart.d42");
+        DataFrame df = DataFrame.fromByteArray(bytes);
+        java.util.Map<String, Integer> ids = D42DartFixtureTest.scanEncoderIds(bytes);
+        boolean any = false;
+        for (int c = 0; c < df.getColumnCount(); c++) {
+            Column<?> col = df.getColumn(c);
+            if (col instanceof StringColumn && ids.get(col.getName()) == 5) {
+                any = true;
+                for (int r = 0; r < col.getLength(); r++)
+                    col.get(r);
+            }
+        }
+        Assertions.assertTrue(any, "strz-dart.d42 has no string:strz (id 5) column: " + ids);
+    }
+}
