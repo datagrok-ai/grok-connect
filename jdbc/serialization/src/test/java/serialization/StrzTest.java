@@ -238,6 +238,43 @@ public class StrzTest {
         Assertions.assertThrows(Strz.FormatException.class, () -> Strz.open(new byte[0]));
     }
 
+    private static int le32(byte[] b, int i) {
+        return java.nio.ByteBuffer.wrap(b, i, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
+    }
+
+    private static byte[] claiming(byte[] blob, long maxBlock, long total) {
+        byte[] b = blob.clone();
+        java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        bb.putInt(16, (int) maxBlock);
+        bb.putLong(24, total);
+        return b;
+    }
+
+    // A small blob claiming a large block or total is refused at open (no allocation for it); damaged bits at the
+    // cap decode to at most MAX_RATIO bytes per byte of each block.
+    @Test
+    @Timeout(10)
+    public void workCapRefusesClaimsPastTheRatio() {
+        byte[] blob = blob("smiles");
+        int nb = le32(blob, 12), bitsLen = le32(blob, 40), widest = 0;
+        for (int i = 0; i < nb; i++)
+            widest = Math.max(widest, le32(blob, 64 + 4 * (i + 1)) - le32(blob, 64 + 4 * i));
+        long[][] claims = {{1L << 30, 1L << 30}, {1000, 1L << 40}, {1000, (long) Strz.MAX_RATIO * bitsLen + 1},
+                {(long) Strz.MAX_RATIO * widest + 1, 1L << 30}};
+        for (long[] c : claims) {
+            Strz.FormatException e = Assertions.assertThrows(Strz.FormatException.class,
+                    () -> Strz.open(claiming(blob, c[0], c[1])), c[0] + " " + c[1]);
+            Assertions.assertTrue(e.getMessage().contains("ratio"), e.getMessage());
+        }
+        byte[] b = claiming(blob, (long) Strz.MAX_RATIO * widest, (long) Strz.MAX_RATIO * bitsLen);
+        java.util.Arrays.fill(b, b.length - bitsLen, b.length, (byte) 0xFF);
+        Strz z = Strz.open(b);
+        long decoded = 0;
+        for (String v : z.decodeAll())
+            decoded += v.getBytes(StandardCharsets.UTF_8).length;
+        Assertions.assertTrue(decoded <= (long) Strz.MAX_RATIO * bitsLen, "decoded " + decoded);
+    }
+
     // ---- d42 string:strz (id 5) ----
 
     // A string column the test writes as string:strz (id 5), the layout the Dart writer uses:

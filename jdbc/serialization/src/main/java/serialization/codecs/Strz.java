@@ -55,6 +55,9 @@ public final class Strz {
     static final int OFF_MASK = (1 << 18) - 1;
     // Blocks per entry of the string -> block directory.
     static final int GROUP = 16;
+    // The most bytes a block decodes to per byte of its bits (STRZ_FORMAT.md, Limits): the work a damaged
+    // blob can cause is bounded by its size.
+    public static final int MAX_RATIO = 1024;
 
     private static final VarHandle BE_LONG = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
     private static final VarHandle LONG = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
@@ -194,11 +197,12 @@ public final class Strz {
         int[] gfirst = new int[nbi / GROUP + 2];
         int ng = 0;
         long first = 0;
-        long lastOff = 0;
+        long lastOff = 0, widest = 0;
         for (int i = 0; i <= nbi; i++) {
             long off = u32(b, p + 4 * i);
             if ((i == 0 && off != 0) || off < lastOff || (i == nbi && off != bitsLen))
                 throw bad("block offsets");
+            widest = Math.max(widest, off - lastOff);
             lastOff = off;
             offs[i] = (int) off;
             if (i % GROUP == 0 || i == nbi)
@@ -214,6 +218,8 @@ public final class Strz {
         }
         if (first != n)
             throw bad("rows per block do not add up");
+        if (maxBlock > MAX_RATIO * widest || Long.compareUnsigned(total, MAX_RATIO * bitsLen) > 0)
+            throw bad("sizes past the ratio bound");
         if (ng != gfirst.length) {
             int[] g = new int[ng];
             System.arraycopy(gfirst, 0, g, 0, ng);
@@ -497,13 +503,14 @@ public final class Strz {
     }
 
     // Decodes strings 0 .. upto-1 of block b into s.out from 0, writing no decoded byte at or past
-    // maxBlock; each string's range to s.starts / s.ends. Total: bounded by maxBlock, any bits.
+    // maxBlock, nor MAX_RATIO per byte of the block's bits; each string's range to s.starts / s.ends.
+    // Total: bounded by that, any bits.
     // Mirrors reader.rs decode_block, clamps included.
     private void decodeBlock(int b, int upto, Scratch s) {
         final byte[] bits = this.bits;
         final byte[] dict = this.dict;
         final int[] main = this.main, pre = this.pre;
-        final int limit = maxBlock;
+        final int limit = (int) Math.min(maxBlock, (long) MAX_RATIO * (offs[b + 1] - offs[b]));
         final long maxp = bits.length - 8;
         byte[] out = s.out;
         int[] starts = s.starts, ends = s.ends;
