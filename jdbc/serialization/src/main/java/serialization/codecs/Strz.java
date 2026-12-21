@@ -468,6 +468,8 @@ public final class Strz {
         final int[] ends = new int[256];
         int count;
         boolean cut;
+        // a prefix or copy reached outside the previous string and was clamped (a damaged blob)
+        boolean clamped;
         long endBit;
 
         void ensure(int need) {
@@ -515,6 +517,7 @@ public final class Strz {
         byte[] out = s.out;
         int[] starts = s.starts, ends = s.ends;
         s.cut = false;
+        s.clamped = false;
         s.count = 0;
         long bp = (long) offs[b] * 8;
         long w = load(bp);
@@ -534,13 +537,24 @@ public final class Strz {
                     w = load(bp);
                     avail = 64 - (int) (bp & 7);
                 }
-                int l = Math.min(Math.min(e >>> 4, pl), limit - at);
+                int want = e >>> 4;
+                s.clamped |= want > pl;
+                want = Math.min(want, pl);
+                int l = Math.min(want, limit - at);
                 if (at + l + SLACK > out.length) {
                     s.ensure(at + l + SLACK);
                     out = s.out;
                 }
                 copyForward(out, ps, at, l);
                 at += l;
+                if (l < want) {
+                    // the limit stopped the prefix: a cut, as in reader.rs
+                    starts[s.count] = start;
+                    ends[s.count++] = at;
+                    s.cut = true;
+                    s.endBit = bp;
+                    return;
+                }
             }
             while (true) {
                 int e = main[(int) (w >>> (64 - MAIN_ROOT))];
@@ -591,8 +605,12 @@ public final class Strz {
                             m = val;
                     }
                     long delta = (z & 1) == 0 ? z >> 1 : -(z >> 1) - 1;
-                    int src = (int) Math.max(0, Math.min((long) (at - start) + delta, pl));
-                    int l = (int) Math.min(Math.min(m + MIN_COPY, pl - src), limit - at);
+                    long wantSrc = (long) (at - start) + delta;
+                    int src = (int) Math.max(0, Math.min(wantSrc, pl));
+                    long wantLen = m + MIN_COPY;
+                    s.clamped |= wantSrc != src || wantLen > pl - src;
+                    int want = (int) Math.min(wantLen, pl - src);
+                    int l = Math.min(want, limit - at);
                     if (l == 0) {
                         starts[s.count] = start;
                         ends[s.count++] = at;
@@ -606,6 +624,14 @@ public final class Strz {
                     }
                     copyForward(out, ps + src, at, l);
                     at += l;
+                    if (l < want) {
+                        // the limit stopped the copy: a cut, as in reader.rs
+                        starts[s.count] = start;
+                        ends[s.count++] = at;
+                        s.cut = true;
+                        s.endBit = bp;
+                        return;
+                    }
                     continue;
                 }
                 int o = v & OFF_MASK;
@@ -688,6 +714,8 @@ public final class Strz {
             decodeBlock(b, r, s);
             if (checkTotals && (s.cut || s.count != r))
                 throw bad("a block decodes past the header's bound");
+            if (checkTotals && s.clamped)
+                throw bad("a prefix or copy reaches outside the previous string");
             byte[] out = s.out;
             for (int j = 0; j < r; j++) {
                 String v;
@@ -724,6 +752,8 @@ public final class Strz {
             decodeBlock(b, r, s);
             if (s.cut || s.count != r)
                 throw bad("a block decodes past the header's bound");
+            if (s.clamped)
+                throw bad("a prefix or copy reaches outside the previous string");
             for (int j = 0; j < r; j++) {
                 int st = s.starts[j], len = s.ends[j] - st;
                 String v;
