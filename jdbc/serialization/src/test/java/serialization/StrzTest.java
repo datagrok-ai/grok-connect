@@ -352,13 +352,6 @@ public class StrzTest {
         assertColumn(ids, idx2, DataFrame.fromByteArray(
                 frameWith(new StrzColumn("s", blob("ids"), -1, idx2)).toByteArray()));
 
-        // ids with emptyCatIdx = strings: the blob leaves the empty category out, it is appended
-        String[] withEmpty = Arrays.copyOf(ids, ids.length + 1);
-        withEmpty[ids.length] = "";
-        int[] idx3 = indexes(withEmpty.length, 5000, 3);
-        assertColumn(withEmpty, idx3, DataFrame.fromByteArray(
-                frameWith(new StrzColumn("s", blob("ids"), ids.length, idx3)).toByteArray()));
-
         // copies, and the zero-row column over the zero-string blob
         String[] prot = strings("proteins_copy");
         int[] idx4 = indexes(prot.length, 300, 4);
@@ -372,9 +365,9 @@ public class StrzTest {
     public void id5ColumnRejectsDamage() {
         String[] cats = strings("smiles");
         int[] idx = indexes(cats.length, 100, 5);
-        // a damaged blob
+        // a damaged blob (a reserved header byte set)
         byte[] bad = blob("smiles");
-        bad[20] ^= 1;
+        bad[46] = 1;
         byte[] d1 = frameWith(new StrzColumn("s", bad, -1, idx)).toByteArray();
         Assertions.assertThrows(Strz.FormatException.class, () -> DataFrame.fromByteArray(d1));
         // an empty category index that is not the last category
@@ -399,6 +392,77 @@ public class StrzTest {
         RuntimeException e = Assertions.assertThrows(RuntimeException.class,
                 () -> new StringColumn("s", 0).decode(new BufferAccessor(d5)));
         Assertions.assertTrue(e.getMessage().contains("strz version"), e.getMessage());
+    }
+
+    // As the Dart reader (StringStrzEncoder.decode): a row's category outside [0, strings) throws.
+    @Test
+    public void id5ColumnRejectsRowsOutOfRange() {
+        String[] ids = strings("ids");
+        int n = ids.length;
+        for (int bad : new int[]{n, -1, Integer.MAX_VALUE, Integer.MIN_VALUE}) {
+            int[] idx = indexes(n, 50, 6);
+            idx[17] = bad;
+            byte[] d = frameWith(new StrzColumn("s", blob("ids"), -1, idx)).toByteArray();
+            Strz.FormatException e = Assertions.assertThrows(Strz.FormatException.class,
+                    () -> DataFrame.fromByteArray(d), "category " + bad);
+            Assertions.assertTrue(e.getMessage().contains("row 17"), e.getMessage());
+        }
+        // the zero-string blob: any row at all is out of range
+        byte[] d0 = frameWith(new StrzColumn("s", blob("empty"), -1, new int[]{0})).toByteArray();
+        Assertions.assertThrows(Strz.FormatException.class, () -> DataFrame.fromByteArray(d0));
+    }
+
+    // emptyCatIdx is -1, or strings - 1 with the last string empty. Dart rejects outside
+    // [-1, strings); Java also rejects an index at a non-empty string (the core side will too).
+    @Test
+    public void id5ColumnEmptyCategoryIndex() {
+        String[] ids = strings("ids");
+        int n = ids.length;
+        int[] idx = indexes(n, 100, 7);
+        // strings: one past the last (an appended empty category is not part of the format)
+        byte[] past = frameWith(new StrzColumn("s", blob("ids"), n, idx)).toByteArray();
+        Assertions.assertThrows(Strz.FormatException.class, () -> DataFrame.fromByteArray(past));
+        byte[] pastEmpty = frameWith(new StrzColumn("s", blob("empty"), 0, new int[0])).toByteArray();
+        Assertions.assertThrows(Strz.FormatException.class, () -> DataFrame.fromByteArray(pastEmpty));
+        // below -1
+        byte[] below = frameWith(new StrzColumn("s", blob("ids"), -2, idx)).toByteArray();
+        Assertions.assertThrows(Strz.FormatException.class, () -> DataFrame.fromByteArray(below));
+        // in range, at a non-empty string: the first, a middle one, the last
+        for (int e : new int[]{0, n / 2, n - 1}) {
+            byte[] d = frameWith(new StrzColumn("s", blob("ids"), e, idx)).toByteArray();
+            Assertions.assertThrows(Strz.FormatException.class, () -> DataFrame.fromByteArray(d), "index " + e);
+        }
+        // -1 is accepted even when the last string is empty (Dart does not check it either)
+        String[] uni = strings("unicode");
+        int[] ui = indexes(uni.length, 100, 8);
+        assertColumn(uni, ui, DataFrame.fromByteArray(
+                frameWith(new StrzColumn("s", blob("unicode"), -1, ui)).toByteArray()));
+        // one_empty_string: the only string is the empty one, index 0
+        String[] one = strings("one_empty_string");
+        Assertions.assertArrayEquals(new String[]{""}, one);
+        assertColumn(one, new int[]{0, 0, 0}, DataFrame.fromByteArray(
+                frameWith(new StrzColumn("s", blob("one_empty_string"), 0, new int[]{0, 0, 0})).toByteArray()));
+    }
+
+    // Header totals Dart (and Rust) do not read back against the strings: a blob whose
+    // maxString, total or UTF-16 total is off but that opens decodes, as in Dart.
+    @Test
+    public void id5ColumnDoesNotCheckHeaderTotals() {
+        String[] cats = strings("smiles");
+        int[] idx = indexes(cats.length, 200, 9);
+        byte[] good = blob("smiles");
+        // maxString (offset 20) lowered by one, total (24) raised by one, totalUtf16 (48) lowered by one
+        for (int at : new int[]{20, 24, 48}) {
+            byte[] b = good.clone();
+            int v = (b[at] & 0xFF) | (b[at + 1] & 0xFF) << 8 | (b[at + 2] & 0xFF) << 16 | (b[at + 3] & 0xFF) << 24;
+            v += at == 24 ? 1 : -1;
+            for (int k = 0; k < 4; k++)
+                b[at + k] = (byte) (v >>> (8 * k));
+            Strz z = Strz.open(b);
+            Assertions.assertThrows(Strz.FormatException.class, () -> z.decodeAll(true), "offset " + at);
+            assertColumn(cats, idx, DataFrame.fromByteArray(
+                    frameWith(new StrzColumn("s", b, -1, idx)).toByteArray()));
+        }
     }
 
     // ---- the Dart-written id-5 fixture (added later by the Dart side) ----

@@ -123,15 +123,28 @@ public class StringColumn extends AbstractColumn<String> {
         // All string encoders finish with a nested int column of row -> category indices.
         IntColumn intCol = new IntColumn("", 0);
         intCol.decode(buf);
-        adoptDecoded(cats, (int[]) intCol.toArray());
+        int[] indices = (int[]) intCol.toArray();
+        if (id == 5)
+            checkIndexes(name, indices, cats.length);
+        adoptDecoded(cats, indices);
+    }
+
+    // As StringStrzEncoder.decode (string_column_encoders.dart): every row's category in range.
+    static void checkIndexes(String name, int[] indices, int n) {
+        for (int i = 0; i < indices.length; i++)
+            if (indices[i] < 0 || indices[i] >= n)
+                throw new serialization.codecs.Strz.FormatException("decoding " + name + ": string:strz row " + i
+                        + " has category " + indices[i] + " of " + n);
     }
 
     // string:strz (id 5) up to, but not including, the trailing indices int column:
     //   int8 version = 1, int32 emptyCatIdx (-1: no empty string; it sorts last),
     //   int32 N, N bytes: the strz blob (serialization.codecs.Strz) of the categories in Dart order.
-    // emptyCatIdx is accepted both ways the layout can be read: the blob's last string is the
-    // empty one (emptyCatIdx = strings - 1), or the blob leaves it out (emptyCatIdx = strings, the
-    // empty category is appended). A damaged blob throws Strz.FormatException.
+    // Read as the Dart reader reads it (StringStrzEncoder.decode, strz.dart StrzReader): the blob is
+    // checked when opened, its strings decoded without checking them against the header's totals
+    // (as Dart: malformed UTF-8 is replaced, not rejected). emptyCatIdx is -1, or strings - 1 with
+    // the last string empty; anything else throws (Dart accepts any index in [-1, strings), the
+    // core side is to reject the rest too). A damaged blob throws Strz.FormatException.
     static String[] decodeStrz(BufferAccessor buf, String name) {
         int version = buf.readInt8();
         if (version != 1)
@@ -143,17 +156,12 @@ public class StringColumn extends AbstractColumn<String> {
                     + ", " + buf.remaining() + " bytes left");
         serialization.codecs.Strz strz = serialization.codecs.Strz.open(buf.array(), buf.bufPos, len);
         buf.bufPos += len;
-        String[] cats = strz.decodeAll(true);
+        String[] cats = strz.decodeAll();
         int n = cats.length;
         if (emptyCatIdx == -1 || (emptyCatIdx == n - 1 && cats[n - 1].isEmpty()))
             return cats;
-        if (emptyCatIdx == n) {
-            String[] all = Arrays.copyOf(cats, n + 1);
-            all[n] = "";
-            return all;
-        }
         throw new serialization.codecs.Strz.FormatException("decoding " + name + ": empty category index "
-                + emptyCatIdx + " of " + n);
+                + emptyCatIdx + " of " + n + (emptyCatIdx == n - 1 ? ", the last string is not empty" : ""));
     }
 
     // Ports StringPrefixEncoder.decode (string_column_encoders.dart:99-137) up to,
