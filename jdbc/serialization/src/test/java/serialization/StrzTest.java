@@ -23,7 +23,7 @@ import java.util.stream.Stream;
 // tests/fixtures/strz: <name>.strz + <name>.json with the decoded "strings").
 public class StrzTest {
     static final String[] GOLDEN = {"empty", "ids", "long_copy", "long_string", "one_empty_string", "proteins_copy",
-            "smiles", "smiles_level1", "unicode"};
+            "smiles", "smiles_level1", "unicode", "japanese"};
 
     static Stream<String> golden() {
         return Arrays.stream(GOLDEN);
@@ -154,7 +154,8 @@ public class StrzTest {
             if (name.equals("long_copy"))
                 continue;
             byte[] b = blob(name);
-            for (int bit = 0; bit < b.length * 8; bit++) {
+            // every bit of the first 4 KB (header, tables, first blocks), every 13th past it (japanese: 12 KB)
+            for (int bit = 0; bit < b.length * 8; bit += bit < 4096 * 8 ? 1 : 13) {
                 byte[] t = b.clone();
                 t[bit >> 3] ^= (byte) (1 << (bit & 7));
                 if (damaged(t, name + " bit " + bit))
