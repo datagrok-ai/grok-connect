@@ -457,6 +457,16 @@ public class BufferAccessor {
         return map;
     }
 
+    // Bytes left to read after bufPos (read half: the backing array is the input).
+    public int remaining() {
+        return buf.length - bufPos;
+    }
+
+    // The backing array, for decoders that open a section in place (Strz.open) instead of copying it.
+    byte[] array() {
+        return buf;
+    }
+
     public byte[] readRawBytes(int length) {
         byte[] list = new byte[length];
         System.arraycopy(buf, bufPos, list, 0, length);

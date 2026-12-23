@@ -119,6 +119,7 @@ jdbc/
 │   │   ├── BufferAccessor.java          # d42 primitives — write* and read* halves
 │   │   ├── Types.java                   # Type constants
 │   │   ├── codecs/                      # BitIntList/IntRle/IntSequencePattern read+write; FloatFcp/FloatRle/StringSquash decode-only
+│   │   │                                #   Strz: strz blob reader (string:strz, id 5; decode-only, spec: crux ddt docs/STRZ_FORMAT.md)
 │   │   └── BigIntColumn.java, etc.      # Type-specific columns
 │   └── pom.xml
 │

@@ -1,0 +1,17 @@
+{
+  "options": "Options { level: 0, block_rows: 4, block_bytes: 0, check_order: true, max_tokens: 4096, copy: Auto }",
+  "strings": [
+    "A",
+    "Straße",
+    "a",
+    "café",
+    "café",
+    "été",
+    "Ωmega",
+    "日本",
+    "𐀀",
+    "😀",
+    "￿",
+    ""
+  ]
+}

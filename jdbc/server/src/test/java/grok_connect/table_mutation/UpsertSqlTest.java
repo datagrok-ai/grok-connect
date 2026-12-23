@@ -150,6 +150,9 @@ public class UpsertSqlTest {
         Assertions.assertTrue(pm.getByName("Postgres").descriptor.supportsExpectAffected);
         Assertions.assertTrue(pm.getByName("MariaDB").descriptor.supportsExpectAffected);
         Assertions.assertFalse(pm.getByName("Athena").descriptor.supportsExpectAffected);
+        // Datlas reads it from /conn; without it, it writes bulk chunks for an older reader
+        Assertions.assertTrue(new com.google.gson.Gson().toJson(pm.getByName("Postgres").descriptor)
+                .contains("\"d42ReaderLevel\":3"));
         // supportsUpsert: set per dialect (MariaDB inherits from MySQL's shared descriptor)
         for (String type : new String[] {"Postgres", "MySQL", "MariaDB", "MS SQL", "Oracle", "Snowflake"})
             Assertions.assertTrue(pm.getByName(type).descriptor.supportsUpsert, type + " should support upsert");

@@ -31,6 +31,9 @@ public class DataSource
     public boolean supportsExpectAffected = false;
     public boolean supportsUpsert = false;
     public boolean supportsBulkInsert = false;
+    // The highest d42 writer level (ddt ColumnTypeMeta.writerLevel) whose encoders this build's reader knows:
+    // Datlas writes the bulk chunks at it. 3: string:strz (StringColumn.decode). Raise it with a new encoder.
+    public int d42ReaderLevel = 3;
     public boolean supportsDdl = false;
     // Advisory: DDL joins the transaction (Postgres, MS SQL); false = implicit DDL commit — a failed
     // multi-statement DDL or create-mode load cannot roll its DDL back (connector-writes WO-B6).

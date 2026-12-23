@@ -114,13 +114,54 @@ public class StringColumn extends AbstractColumn<String> {
             case 4: // tokens: literal / int / long-int / string parts (GROK-20761).
                 cats = serialization.codecs.StringTokens.decode(buf, name);
                 break;
+            case 5: // strz: compressed sorted categories (writer level 3; decode only in Java).
+                cats = decodeStrz(buf, name);
+                break;
             default:
                 throw new RuntimeException("decoding " + name + ": string encoder " + id + " not supported");
         }
         // All string encoders finish with a nested int column of row -> category indices.
         IntColumn intCol = new IntColumn("", 0);
         intCol.decode(buf);
-        adoptDecoded(cats, (int[]) intCol.toArray());
+        int[] indices = (int[]) intCol.toArray();
+        if (id == 5)
+            checkIndexes(name, indices, cats.length);
+        adoptDecoded(cats, indices);
+    }
+
+    // As StringStrzEncoder.decode (string_column_encoders.dart): every row's category in range.
+    static void checkIndexes(String name, int[] indices, int n) {
+        for (int i = 0; i < indices.length; i++)
+            if (indices[i] < 0 || indices[i] >= n)
+                throw new serialization.codecs.Strz.FormatException("decoding " + name + ": string:strz row " + i
+                        + " has category " + indices[i] + " of " + n);
+    }
+
+    // string:strz (id 5) up to, but not including, the trailing indices int column:
+    //   int8 version = 1, int32 emptyCatIdx (-1: no empty string; it sorts last),
+    //   int32 N, N bytes: the strz blob (serialization.codecs.Strz) of the categories in Dart order.
+    // Read as the Dart reader reads it (StringStrzEncoder.decode, strz.dart StrzReader): the blob is
+    // checked when opened, its strings decoded without checking them against the header's totals
+    // (as Dart: malformed UTF-8 is replaced, not rejected). emptyCatIdx is -1, or strings - 1 with
+    // the last string empty; anything else throws (Dart accepts any index in [-1, strings), the
+    // core side is to reject the rest too). A damaged blob throws Strz.FormatException.
+    static String[] decodeStrz(BufferAccessor buf, String name) {
+        int version = buf.readInt8();
+        if (version != 1)
+            throw new RuntimeException("decoding " + name + ": string:strz version " + version + " not supported");
+        int emptyCatIdx = buf.readInt32();
+        int len = buf.readInt32();
+        if (len < 0 || len > buf.remaining())
+            throw new serialization.codecs.Strz.FormatException("decoding " + name + ": blob length " + len
+                    + ", " + buf.remaining() + " bytes left");
+        serialization.codecs.Strz strz = serialization.codecs.Strz.open(buf.array(), buf.bufPos, len);
+        buf.bufPos += len;
+        String[] cats = strz.decodeAll();
+        int n = cats.length;
+        if (emptyCatIdx == -1 || (emptyCatIdx == n - 1 && cats[n - 1].isEmpty()))
+            return cats;
+        throw new serialization.codecs.Strz.FormatException("decoding " + name + ": empty category index "
+                + emptyCatIdx + " of " + n + (emptyCatIdx == n - 1 ? ", the last string is not empty" : ""));
     }
 
     // Ports StringPrefixEncoder.decode (string_column_encoders.dart:99-137) up to,
