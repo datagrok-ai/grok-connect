@@ -107,6 +107,8 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+    env:
+      HAS_APP_KEY: ${{ secrets.DATAGROKCI_APP_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -177,9 +179,21 @@ jobs:
           dockerfile: ./jdbc/Dockerfile
           failure-threshold: error
 
+      # An hour's token of the DatagrokCI GitHub App that can only read crux-core. Pull requests from forks have no key.
+      - name: Crux read token
+        id: crux-token
+        if: env.HAS_APP_KEY == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: 4595447
+          private-key: ${{ secrets.DATAGROKCI_APP_KEY }}
+          owner: datagrok-ai
+          repositories: crux-core
+          permission-contents: read
+
       - name: Fetch the Crux ddt library
         env:
-          GH_TOKEN: ${{ secrets.CRUX_CORE_READ_TOKEN }}
+          GH_TOKEN: ${{ steps.crux-token.outputs.token }}
         run: bash ./native/fetch.sh x64-musl jdbc/native/libcrux_ddt.so
 
       # Built (from the same layer cache as the publish step below) and smoke-tested

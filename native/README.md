@@ -15,5 +15,6 @@ QUERY options). It is a prebuilt binary of a private repository, called through 
   `ddt_d42_column` and a musl build is `ddt-ffi-v5`.
 - `fetch.sh <x64|x64-musl> <file>` downloads it with `GH_TOKEN`; without a token or a pin it does nothing and succeeds.
 - The images copy `jdbc/native/` and `adbc/native/` (ignored by git but for `.gitkeep`). CI runs `fetch.sh` before
-  building, its token the secret `CRUX_CORE_READ_TOKEN`.
+  building, with a token of the DatagrokCI GitHub App (the organization secret `DATAGROKCI_APP_KEY`) that only reads
+  crux-core.
 - Tests that need the library are skipped without `GROK_CRUX_DDT_LIB`: `CruxDdtTest` (JDBC), `tests/d42_output.rs` (ADBC).
