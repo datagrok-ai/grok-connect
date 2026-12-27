@@ -167,6 +167,16 @@ public class DateTimeColumnEncoderTest {
         assertSelects("empty column", new Double[0], 3);
     }
 
+    // a reader keeps years in an Int16, and year 1 is its missing value
+    @Test
+    public void yearsTheReaderCannotHoldStayMicroseconds() {
+        for (int year : new int[]{40_000, 10_000, 1, -4712}) {
+            Double[] values = regular(1000);
+            values[500] = (double) micros(year, 1, 1, 0, 0, 0, 0);
+            assertSelects("year " + year, values, 3);
+        }
+    }
+
     @Test
     public void switchesRestoreMicroseconds() {
         DateTimeColumn.COMPONENT_ENCODER = false;

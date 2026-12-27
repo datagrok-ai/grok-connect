@@ -15,14 +15,20 @@ import org.eclipse.jetty.websocket.api.Session;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.sql.SQLException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.*;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import java.util.zip.CRC32;
+import java.util.zip.Deflater;
 import java.util.zip.GZIPOutputStream;
 import grok_connect.GrokConnect;
 import org.slf4j.Logger;
@@ -48,13 +54,19 @@ public class SessionHandler {
     private static final long MUTATION_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
     private static final String RESULT_PREFIX = "RESULT ";
     private static final long CANCEL_JOIN_TIMEOUT_MS = 5000;
+    private static final int GZIP_SLICE = 256 * 1024;
+    // compressed strings do not get smaller: a slice whose sample does not is stored, for the reader's sake too
+    private static final int GZIP_SAMPLE = 8 * 1024;
     private static final String PIPELINE_PROPERTY = "grok.connect.pipelineFetch";
     private static final String PIPELINE_PROPERTY_VALUE = System.getProperty(PIPELINE_PROPERTY);
     private static final int PROCESSORS = Runtime.getRuntime().availableProcessors();
+    // Fetches run one after another, each chunk is encoded meanwhile. With one chunk ahead the two would wait for each other
+    private static final int CHUNKS_AHEAD = 3;
     static boolean PIPELINE = pipelineEnabled(PIPELINE_PROPERTY_VALUE, PROCESSORS);
     private final Session session;
     private final boolean skipLogging;
-    private CompletableFuture<Frame> completableFuture;
+    // The chunks after [frame], in order, and the last fetch started for them
+    private final Deque<CompletableFuture<Frame>> ahead = new ArrayDeque<>();
     private CompletableFuture<DataFrame> fetchFuture;
     private Frame frame;
     private Boolean firstTry = true;
@@ -170,29 +182,12 @@ public class SessionHandler {
 
             queryManager.initResultSet(queryManager.getQuery());
             frame = serialize(queryManager.isResultSetInitialized() ? queryManager.getSubDF(dfNumber) : new DataFrame(), dfNumber);
-            if (PIPELINE && queryManager.isResultSetInitialized()) {
-                float bytesPerRow = queryManager.getWireBytesPerRow();
-                fetchFuture = async(MDC.getCopyOfContextMap(), () -> queryManager.getSubDF(2, bytesPerRow));
-            }
+            if (PIPELINE && queryManager.isResultSetInitialized())
+                prepare(1);
         }
         else if (message.startsWith(SIZE_RECEIVED_MESSAGE)) {
-            // A re-announce (firstTry retry) must not submit a second read of the same chunk.
-            if (completableFuture == null && queryManager.isResultSetInitialized()) {
-                int next = dfNumber + 1;
-                Map<String, String> context = MDC.getCopyOfContextMap();
-                // Snapshot of chunk dfNumber's serialized bytes/row: the fetch scheduled here sizes its successor from
-                // it, not from whatever serialize(next) has written by the time that fetch ends.
-                float bytesPerRow = queryManager.getWireBytesPerRow();
-                if (fetchFuture == null)
-                    completableFuture = async(context, () -> toFrame(queryManager.getSubDF(next, bytesPerRow), next));
-                else {
-                    // serialize(next) and fetch(next + 1) run on separate data (detach); fetch(next + 2) is chained only
-                    // by the next SIZE RECEIVED, which bounds live data to two DataFrames and two Frames.
-                    CompletableFuture<DataFrame> fetched = fetchFuture;
-                    completableFuture = fetched.thenCompose(df -> async(context, () -> toFrame(df, next)));
-                    fetchFuture = fetched.thenCompose(df -> df.rowCount == 0 ? fetched : async(context, () -> queryManager.getSubDF(next + 1, bytesPerRow)));
-                }
-            }
+            if (queryManager.isResultSetInitialized())
+                prepare(PIPELINE ? CHUNKS_AHEAD : 1);
             Marker start = EventType.SOCKET_BINARY_DATA_EXCHANGE.getMarker(dfNumber, EventType.Stage.START);
             LOGGER.debug(start, "Sending binary data with id {} to the server...", dfNumber);
             session.getRemote().sendBytesByFuture(ByteBuffer.wrap(frame.bytes));
@@ -217,12 +212,11 @@ public class SessionHandler {
                 if (queryManager.isResultSetInitialized()) {
                     LOGGER.debug("-- GrokConnect thread is doing nothing. Blocking to receive next dataframe --");
                     try {
-                        frame = completableFuture.join();
+                        frame = ahead.remove().join();
                     } catch (CompletionException e) {
                         // rethrow exact cause
                         throw e.getCause();
                     }
-                    completableFuture = null;
                     LOGGER.debug("-- Received next dataframe from executing thread --");
                     if (frame.rowCount != 0) dfNumber++;
                 }
@@ -256,19 +250,29 @@ public class SessionHandler {
     }
 
     private void cancelTasks() {
-        CompletableFuture<?> fetching = fetchFuture != null ? fetchFuture : completableFuture;
-        if (fetching != null && queryManager != null) {
+        if (fetchFuture != null && queryManager != null) {
             // cancel(true) never interrupts a running pool task: flag the query so the row loop throws
             // QueryCancelledByUser, and wait for that before the result set and connection are closed under it.
             QueryMonitor.getInstance().addCancelledResultSet(queryManager.getQuery().id);
             try {
-                fetching.get(CANCEL_JOIN_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                fetchFuture.get(CANCEL_JOIN_TIMEOUT_MS, TimeUnit.MILLISECONDS);
             } catch (Exception ignore) {}
         }
-        if (completableFuture != null)
-            completableFuture.cancel(true);
-        if (fetchFuture != null)
-            fetchFuture.cancel(true);
+        ahead.forEach(chunk -> chunk.cancel(true));
+    }
+
+    /// Starts fetching and encoding up to [count] chunks after the current one: a re-announced chunk starts nothing.
+    private void prepare(int count) {
+        Map<String, String> context = MDC.getCopyOfContextMap();
+        float bytesPerRow = frame.bytesPerRow;
+        while (ahead.size() < count) {
+            int number = dfNumber + ahead.size() + 1;
+            CompletableFuture<DataFrame> previous = fetchFuture;
+            Callable<DataFrame> fetch = () -> queryManager.getSubDF(number, bytesPerRow);
+            fetchFuture = previous == null ? async(context, fetch)
+                    : previous.thenCompose(df -> df.rowCount == 0 ? previous : async(context, fetch));
+            ahead.add(fetchFuture.thenCompose(df -> async(context, () -> toFrame(df, number))));
+        }
     }
 
     private static <T> CompletableFuture<T> async(Map<String, String> context, Callable<T> body) {
@@ -286,7 +290,7 @@ public class SessionHandler {
     }
 
     private Frame toFrame(DataFrame df, int chunkNumber) throws IOException {
-        return df.rowCount != 0 ? serialize(df, chunkNumber) : new Frame(null, false, 0);
+        return df.rowCount != 0 ? serialize(df, chunkNumber) : new Frame(null, false, 0, 0);
     }
 
     private void closeQueryManagerQuietly() {
@@ -309,38 +313,69 @@ public class SessionHandler {
 
     Frame serialize(DataFrame df, int chunkNumber) throws IOException {
         LOGGER.debug(EventType.DATAFRAME_TO_BYTEARRAY_CONVERSION.getMarker(chunkNumber, EventType.Stage.START), "Converting DataFrame with id {} to binary data...", chunkNumber);
-        TablesBlob blob = df.toBlob();
+        TablesBlob blob = df.toBlob(QueryManager.d42Level(queryManager.getQuery().options), chunkNumber > 1);
         byte[] bytes = blob.toByteArray();
-        queryManager.reportSerialized(bytes.length, df.rowCount);
         LOGGER.debug(EventType.DATAFRAME_TO_BYTEARRAY_CONVERSION.getMarker(chunkNumber, EventType.Stage.END), "Converted DataFrame with id {} to binary data", chunkNumber);
         Map<String, Object> options = queryManager.getQuery().options;
         if (queryManager.isDebug)
             LOGGER.debug(EventType.MISC.getMarker(chunkNumber), "COLUMN SIZES {}", GrokConnect.gson.toJson(columnSizes(df, blob, bytes, QueryManager.columnTimings(options))));
         if (!QueryManager.gzipChunk(options, chunkNumber))
-            return new Frame(bytes, false, df.rowCount);
+            return new Frame(bytes, false, df.rowCount, bytes.length);
         LOGGER.debug(EventType.COMPRESSION.getMarker(chunkNumber, EventType.Stage.START), "Compressing binary data with id {}...", chunkNumber);
         byte[] gzipped = gzip(bytes, QueryManager.gzipLevel(options));
         LOGGER.debug(EventType.COMPRESSION.getMarker(chunkNumber, EventType.Stage.END), "Compressed binary data with id {}: {} -> {} bytes", chunkNumber, bytes.length, gzipped.length);
-        return new Frame(gzipped, true, df.rowCount);
+        return new Frame(gzipped, true, df.rowCount, bytes.length);
     }
 
+    // One gzip member, as any reader expects, its deflate blocks compressed by slices in parallel (as pigz does).
     static byte[] gzip(byte[] data, int level) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream(data.length / 3);
-        try (GZIPOutputStream gz = new GZIPOutputStream(out, 65536) {{ def.setLevel(level); }}) {
-            gz.write(data);
+        int slices = Math.max(1, Math.ceilDiv(data.length, GZIP_SLICE));
+        byte[][] deflated = new byte[slices][];
+        IntStream.range(0, slices).parallel().forEach(n -> deflated[n] = deflate(data, n * GZIP_SLICE,
+                Math.min(GZIP_SLICE, data.length - n * GZIP_SLICE), level, n == slices - 1));
+        CRC32 crc = new CRC32();
+        crc.update(data);
+        int size = 18;
+        for (byte[] slice : deflated)
+            size += slice.length;
+        ByteBuffer out = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN);
+        out.put(new byte[]{0x1f, (byte) 0x8b, Deflater.DEFLATED, 0, 0, 0, 0, 0, 0, (byte) 0xff});
+        for (byte[] slice : deflated)
+            out.put(slice);
+        out.putInt((int) crc.getValue()).putInt(data.length);
+        return out.array();
+    }
+
+    private static byte[] deflate(byte[] data, int from, int length, int level, boolean last) {
+        if (length > GZIP_SAMPLE && deflate(data, from + (length - GZIP_SAMPLE) / 2, GZIP_SAMPLE, 1, false).length > GZIP_SAMPLE * 0.9)
+            level = Deflater.NO_COMPRESSION;
+        try (Deflater deflater = new Deflater(level, true)) {
+            deflater.setInput(data, from, length);
+            if (last)
+                deflater.finish();
+            byte[] out = new byte[length + length / 16 + 64];
+            int size = 0;
+            // a call that leaves room in the buffer has written everything, the flush included
+            while (true) {
+                size += deflater.deflate(out, size, out.length - size, Deflater.SYNC_FLUSH);
+                if (last ? deflater.finished() : size < out.length)
+                    return Arrays.copyOf(out, size);
+                out = Arrays.copyOf(out, out.length * 2);
+            }
         }
-        return out.toByteArray();
     }
 
     static final class Frame {
         final byte[] bytes;
         final boolean gzipped;
         final int rowCount;
+        final float bytesPerRow;
 
-        Frame(byte[] bytes, boolean gzipped, int rowCount) {
+        Frame(byte[] bytes, boolean gzipped, int rowCount, int plainLength) {
             this.bytes = bytes;
             this.gzipped = gzipped;
             this.rowCount = rowCount;
+            bytesPerRow = rowCount == 0 ? 0 : plainLength / (float) rowCount;
         }
     }
 

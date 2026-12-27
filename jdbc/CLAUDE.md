@@ -195,6 +195,11 @@ and the datetime / bigint / complex managers return `false`. The row loop in
 `JdbcDataProvider.getResultSetSubDf` checks cancellation once per row. A converter failure turns
 the column into a `StringColumn` and switches its fast path off.
 
+**Postgres** (`resultset/PostgresResultSetManager`): the fetching thread only keeps the rows as the driver
+has them (`org.postgresql.jdbc.RawRow`). Columns of the types `PostgresValues` parses become
+`UnparsedColumn`s, parsed on the thread that encodes them; the other types, and `int8`, are read as above.
+Forms the parsers do not know go to the driver's own conversion.
+
 **Provider-specific overrides:**
 - `OracleBigIntColumnManager` — handles Oracle `NUMBER` types
 - `SnowflakeBigIntColumnManager` — Snowflake-specific integer handling
@@ -340,8 +345,9 @@ on the non-streaming `/query` path):
 | Option                 | Effect                                                                                                                                                                                    |
 |------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `int8AsInt32`          | `BigIntColumn` reports and encodes as `int` while every value fits int32; sticky, lossless upgrade to `bigint` on the first overflow, plus the `ALLOW_COL_TYPE_CHANGE` tag on every chunk |
+| `d42Level`             | the highest d42 encoder level the client reads: with 3 and the native library (`CruxDdt`, `../native/README.md`) it writes strings and bigints, columns in parallel |
 | `compressChunks`       | gzip each chunk inside the pool task and announce `gzip=true`; chunk 1 only when `initConnectFetchSize` is given and is not the number 100 (mirrors Datlas)                               |
-| `gzipLevel`            | level for that gzip (default 1, clamped 1-9)                                                                                                                                              |
+| `gzipLevel`            | level for that gzip (default 1, clamped 1-9); 256 KB slices in parallel, joined into one member                                                                                                                                              |
 | `connectFetchSize`     | rows per chunk after the first, or a `"N MB"` byte target                                                                                                                                 |
 | `initConnectFetchSize` | rows of chunk 1 (default 100)                                                                                                                                                             |
 | `columnTimings`        | with `debugQuery`, adds a per-column `ms` (re-encode of that column alone) to the `COLUMN SIZES` debug log line                                                                           |

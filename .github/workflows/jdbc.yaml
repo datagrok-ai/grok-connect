@@ -110,6 +110,7 @@ jobs:
         with:
           sparse-checkout: |
             ./jdbc
+            ./native
             ./.github
       - uses: docker/setup-qemu-action@v2
       - uses: docker/setup-buildx-action@v2
@@ -173,6 +174,11 @@ jobs:
         with:
           dockerfile: ./jdbc/Dockerfile
           failure-threshold: error
+
+      - name: Fetch the Crux ddt library
+        env:
+          GH_TOKEN: ${{ secrets.CRUX_CORE_READ_TOKEN }}
+        run: bash ./native/fetch.sh x64-musl jdbc/native/libcrux_ddt.so
 
       # Built (from the same layer cache as the publish step below) and smoke-tested
       # before anything is pushed: a broken runtime image never reaches Docker Hub.

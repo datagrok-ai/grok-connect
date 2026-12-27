@@ -54,6 +54,12 @@ adbc_snowflake = { version = "0.22", default-features = false, features = ["env"
 # `scripts/fetch_adbc_driver.{sh,ps1} bigquery`, or point ADBC_BIGQUERY_DRIVER at it.
 adbc_driver_manager = "0.22"
 
+# d42 output: the Crux ddt library is loaded at runtime (native/README.md)
+libloading = "0.8"
+itoa = "1"
+rayon = "1"
+flate2 = "1"
+
 # Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

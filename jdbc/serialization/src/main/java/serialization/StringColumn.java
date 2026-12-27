@@ -1,5 +1,6 @@
 package serialization;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -9,7 +10,8 @@ import java.util.Map;
 public class StringColumn extends AbstractColumn<String> {
     private static final String TYPE = Types.STRING;
 
-    private String[] data;
+    // Strings, or their UTF-8 as the database sent it (addUtf8)
+    private Object[] data;
     private int[] idxs;
     private List<String> categories;
 
@@ -20,17 +22,17 @@ public class StringColumn extends AbstractColumn<String> {
 
     public StringColumn(String name) {
         super(name);
-        data = new String[initColumnSize];
+        data = new Object[initColumnSize];
     }
 
     public StringColumn(String name, int initColumnSize) {
         super(name, initColumnSize);
-        data = new String[initColumnSize];
+        data = new Object[initColumnSize];
     }
 
     public StringColumn(String name, String[] values) {
         super(name);
-        data = new String[initColumnSize];
+        data = new Object[initColumnSize];
         addAll(values);
     }
 
@@ -44,12 +46,14 @@ public class StringColumn extends AbstractColumn<String> {
         length = 0;
         decoded = false;
         catIndexes = null;
-        data = new String[initColumnSize];
+        data = new Object[initColumnSize];
         categorize();
     }
 
     @Override
     public void encode(BufferAccessor buf) {
+        if (CruxDdt.encode(buf.laterPart ? CruxDdt.KIND_STRING_PART : CruxDdt.KIND_STRING, this, buf))
+            return;
         materialize();
         categorize();
         // string:tokens (id 4, GROK-20761) vs plain categories (id 0): the row->category index
@@ -224,6 +228,20 @@ public class StringColumn extends AbstractColumn<String> {
         data[length++] = value;
     }
 
+    /// Adds a value given as UTF-8 (null: missing). The array is kept: no String is made if [CruxDdt] encodes the column.
+    public void addUtf8(byte[] value) {
+        add("");
+        if (value != null)
+            data[length - 1] = value;
+    }
+
+    byte[] getUtf8(int idx) {
+        if (!decoded && data[idx] instanceof byte[] bytes)
+            return bytes;
+        String value = get(idx);
+        return (value == null ? "" : value).getBytes(StandardCharsets.UTF_8);
+    }
+
     @Override
     public void addAll(String[] values) {
         materialize();
@@ -234,7 +252,9 @@ public class StringColumn extends AbstractColumn<String> {
 
     @Override
     public String get(int idx) {
-        return decoded ? categories.get(catIndexes[idx]) : data[idx];
+        if (decoded)
+            return categories.get(catIndexes[idx]);
+        return data[idx] instanceof byte[] bytes ? new String(bytes, StandardCharsets.UTF_8) : (String) data[idx];
     }
 
     @Override
@@ -253,32 +273,29 @@ public class StringColumn extends AbstractColumn<String> {
             return size * 2 + (long) catIndexes.length * 4;
         }
         long size = 0;
-        for (String s : data)
-            if (s != null)
-                size += s.length();
+        for (Object value : data)
+            if (value != null)
+                size += value instanceof byte[] bytes ? bytes.length : ((String) value).length();
         return size * 2 + (long) data.length * 16;
     }
 
     @Override
     public boolean isNone(int idx) {
-        String v = decoded ? categories.get(catIndexes[idx]) : data[idx];
+        String v = get(idx);
         return v == null || v.equals("");
     }
 
     @Override
     public Object toArray() {
-        if (decoded) {
-            String[] arr = new String[length];
-            for (int i = 0; i < length; i++)
-                arr[i] = categories.get(catIndexes[i]);
-            return arr;
-        }
-        return data;
+        String[] arr = new String[length];
+        for (int i = 0; i < length; i++)
+            arr[i] = get(i);
+        return arr;
     }
 
     private void ensureSpace(int extraLength) {
         if (length + extraLength > data.length) {
-            String[] newData = new String[data.length * 2 + Math.max(0, length + extraLength - data.length * 2)];
+            Object[] newData = new Object[data.length * 2 + Math.max(0, length + extraLength - data.length * 2)];
             System.arraycopy(data, 0, newData, 0, data.length);
             data = newData;
         }
@@ -289,10 +306,7 @@ public class StringColumn extends AbstractColumn<String> {
     private void materialize() {
         if (!decoded)
             return;
-        String[] arr = new String[length];
-        for (int i = 0; i < length; i++)
-            arr[i] = categories.get(catIndexes[i]);
-        data = arr;
+        data = Arrays.copyOf((Object[]) toArray(), length, Object[].class);
         catIndexes = null;
         decoded = false;
     }
@@ -302,7 +316,7 @@ public class StringColumn extends AbstractColumn<String> {
         int[] tempIdxs = new int[length];
 
         for (int n = 0; n < length; n++) {
-            String value = data[n] == null ? "" : data[n];
+            String value = data[n] == null ? "" : get(n);
             data[n] = value;
             tempIdxs[n] = categoryMap.computeIfAbsent(value, k -> categoryMap.size());
         }

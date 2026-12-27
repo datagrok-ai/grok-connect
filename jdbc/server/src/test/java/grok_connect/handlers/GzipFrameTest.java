@@ -80,6 +80,29 @@ public class GzipFrameTest {
     }
 
     @Test
+    public void gzipBySlicesIsOneMemberOfAnySize() throws Exception {
+        byte[] noise = new byte[256 * 1024 * 3 + 5];
+        new Random(1).nextBytes(noise);
+        byte[] text = new byte[noise.length];
+        for (int i = 0; i < text.length; i++)
+            text[i] = (byte) ("CC(=O)Nc1ccc".charAt(i % 12) + (i / 5000) % 3);
+        for (int size : new int[]{0, 1, 256 * 1024 - 1, 256 * 1024, 256 * 1024 + 1, noise.length})
+            for (byte[] source : new byte[][]{noise, text}) {
+                byte[] data = java.util.Arrays.copyOf(source, size), gzipped = SessionHandler.gzip(data, 1);
+                Assertions.assertArrayEquals(data, gunzip(gzipped), "size " + size);
+                // the browser's DecompressionStream refuses anything after the first member
+                java.util.zip.Inflater inflater = new java.util.zip.Inflater(true);
+                inflater.setInput(gzipped, 10, gzipped.length - 10);
+                byte[] out = new byte[size + 1];
+                int n = 0;
+                while (!inflater.finished())
+                    n += inflater.inflate(out, n, out.length - n);
+                Assertions.assertEquals(size, n);
+                Assertions.assertEquals(8, inflater.getRemaining());
+            }
+    }
+
+    @Test
     public void gzipLevelDefaultsToOneAndClampsToOneToNine() {
         Assertions.assertEquals(1, QueryManager.gzipLevel(options("{}")));
         Assertions.assertEquals(6, QueryManager.gzipLevel(options("{\"gzipLevel\":6}")));

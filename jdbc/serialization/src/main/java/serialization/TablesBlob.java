@@ -34,10 +34,17 @@ public class TablesBlob {
 
     /// Class constructors.
     public TablesBlob(DataFrame[] tables) {
+        this(tables, 1, false);
+    }
+
+    /// For a reader of [BufferAccessor#readerLevel]; [BufferAccessor#laterPart].
+    public TablesBlob(DataFrame[] tables, int readerLevel, boolean laterPart) {
         type = "TablesBlob";
         version = BufferAccessor.VERSION;
 
         buffer = new BufferAccessor();
+        buffer.readerLevel = readerLevel;
+        buffer.laterPart = laterPart;
         this.tables = new TableInfo[tables.length];
         tablesOffsets = new int[tables.length];
         columnsOffsets = new int[tables.length][];
