@@ -55,7 +55,7 @@ public class IntColumn extends AbstractColumn<Integer> {
 
     @Override
     public void encode(BufferAccessor buf) {
-        Encoding.choose(data, length).write(buf, data, length);
+        Encoding.choose(data, length, buf.readerLevel).write(buf, data, length);
     }
 
     // The encoder encode() picks for a value list and the payload bytes it takes after the 4-byte id
@@ -87,6 +87,11 @@ public class IntColumn extends AbstractColumn<Integer> {
 
         // Dart's getBestEncodingEstimate over IntMeta.encoders (pattern, raw, rle, bitIntList): skip -1, stop at 0, else smallest.
         public static Encoding choose(int[] data, int length) {
+            return choose(data, length, 1);
+        }
+
+        static Encoding choose(int[] data, int length, int readerLevel) {
+            boolean level2 = Math.max(WRITER_LEVEL, readerLevel) >= 2;
             if (!ADVANCED_ENCODERS)
                 return raw(length);
 
@@ -122,14 +127,14 @@ public class IntColumn extends AbstractColumn<Integer> {
                 bestId = 4;
                 bestSize = bitListSize;
             }
-            int bpBits = WRITER_LEVEL >= 2 ? BitPacking.bitsFor(packMinMax) : -1;
+            int bpBits = level2 ? BitPacking.bitsFor(packMinMax) : -1;
             if (bpBits >= 0 && BitPacking.sizeInBytes(length, bpBits) < bestSize) {
                 bestId = 5;
                 bestSize = BitPacking.sizeInBytes(length, bpBits);
             }
             long[] deltaRange = null;
             int none = packMinMax == null ? 0 : (int) (min - 1);
-            if (WRITER_LEVEL >= 2 && length >= 2) {
+            if (level2 && length >= 2) {
                 long dMin = 0, dMax = 0;
                 boolean any = false;
                 boolean fits = true;

@@ -1,5 +1,7 @@
 mod arrow_ipc;
 mod config;
+mod crux_ddt;
+mod d42;
 mod dict_encode;
 mod protocol;
 mod providers;

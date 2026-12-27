@@ -133,8 +133,7 @@ public class QueryManagerTest {
         DataFrame df = strings(1000, 92);
         Assertions.assertEquals(50000, m.getFetchSize(df, 0), "200 B/row in heap");
         Assertions.assertEquals(50000, m.getFetchSize(df, 20f), "20 B/row on the wire");
-        m.reportSerialized(1_000_000, 1000);
-        Assertions.assertEquals(25000, m.getFetchSize(df, 400f), "400 B/row on the wire, the caller's snapshot over the field");
+        Assertions.assertEquals(25000, m.getFetchSize(df, 400f), "400 B/row on the wire");
     }
 
     @ParameterizedTest

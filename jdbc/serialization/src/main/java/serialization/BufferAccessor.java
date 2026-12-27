@@ -3,6 +3,7 @@ package serialization;
 import java.util.*;
 import java.lang.Math;
 import java.nio.charset.*;
+import java.util.stream.IntStream;
 
 
 // A convenient class for binary data serialization.
@@ -16,6 +17,14 @@ public class BufferAccessor {
 
     // Current position in the buffer. All read/write methods use it.
     public int bufPos = 0;
+
+    /// The writer level the reader of this buffer is known to read (core `ColumnTypeMeta.writerLevel`): from 3 on
+    /// string columns are written by [CruxDdt].
+    public int readerLevel = 1;
+    /// The table is a part of a result after the first: the reader merges it into the first.
+    public boolean laterPart;
+
+    private static final int PARALLEL_VALUES = 20_000;
 
     // Pending header to prepend on toUint8List().
     private byte[] pendingHeader;
@@ -207,9 +216,20 @@ public class BufferAccessor {
         writeString(dataFrame.name);
         writeStringMap(dataFrame.getTags());
         int[] offsets = new int[dataFrame.getColumnCount()];
-        for (int n = 0; n < dataFrame.getColumnCount(); n++) {
+        byte[][] encoded = new byte[offsets.length][];
+        IntStream columns = IntStream.range(0, offsets.length);
+        if (dataFrame.rowCount != null && (long) dataFrame.rowCount * offsets.length >= PARALLEL_VALUES)
+            columns = columns.parallel();
+        columns.forEach(n -> {
+            BufferAccessor buf = new BufferAccessor();
+            buf.readerLevel = readerLevel;
+            buf.laterPart = laterPart;
+            buf.writeColumn(dataFrame.getColumn(n));
+            encoded[n] = buf.toUint8List();
+        });
+        for (int n = 0; n < offsets.length; n++) {
             offsets[n] = bufPos;
-            writeColumn(dataFrame.getColumn(n));
+            writeRawBytes(encoded[n]);
         }
 
         return offsets;

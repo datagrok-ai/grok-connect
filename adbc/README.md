@@ -6,8 +6,10 @@ A Rust implementation of the Grok Connect protocol built on [ADBC](https://arrow
 by default it is registered as an additional endpoint alongside the Java one, and each
 provider type is served by exactly one endpoint.
 
-Data flows through the service as Arrow record batches end-to-end: the ADBC driver returns
-Arrow, and the service streams it to the platform without row-by-row conversion.
+The ADBC driver returns Arrow record batches. With the native library (`../native/README.md`) and
+a platform that asks for it (`d42Level` in the query options), the service writes each chunk as d42,
+the platform's own format, and the browser gets it as it is. Otherwise, and for results with binary,
+time or nested columns, chunks are sent as Arrow IPC.
 
 ## Supported providers
 
@@ -44,6 +46,7 @@ Configuration is via environment variables:
 | `POOL_MAX_SIZE` | `30` | Max pooled connections per target |
 | `POOL_IDLE_TIMEOUT_SECS` | `300` | Idle connection eviction timeout |
 | `POOL_EVICTION_INTERVAL_SECS` | `60` | Pool eviction sweep interval |
+| `GROK_CRUX_DDT_LIB` | set in the image | Path of the native library that writes d42; without the file, Arrow IPC |
 | `RUST_LOG` | | Log filter, e.g. `grok_connect_adbc=info` |
 
 Database credentials are never configured on the service — they arrive per request

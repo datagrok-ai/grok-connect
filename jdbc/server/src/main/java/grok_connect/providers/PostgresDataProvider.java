@@ -4,11 +4,18 @@ import java.sql.*;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import grok_connect.connectors_info.DataConnection;
 import grok_connect.connectors_info.DataSource;
 import grok_connect.connectors_info.DbCredentials;
 import grok_connect.connectors_info.FuncParam;
+import grok_connect.managers.ColumnManager;
+import grok_connect.managers.datetime_column.PostgresDateTimeColumnManager;
+import grok_connect.managers.float_column.PostgresFloatColumnManager;
+import grok_connect.managers.string_column.PostgresStringColumnManager;
+import grok_connect.resultset.DefaultResultSetManager;
+import grok_connect.resultset.ResultSetManager;
 import grok_connect.table_mutation.BulkLoader;
 import grok_connect.table_mutation.InsertRows;
 import grok_connect.table_mutation.MutationValidationException;
@@ -98,6 +105,15 @@ public class PostgresDataProvider extends JdbcDataProvider {
                     "Enable TCP keepalive", new Prop()));
         }};
 
+    }
+
+    @Override
+    public ResultSetManager getResultSetManager() {
+        Map<String, ColumnManager<?>> managers = DefaultResultSetManager.getDefaultManagersMap();
+        managers.put(Types.DATE_TIME, new PostgresDateTimeColumnManager());
+        managers.put(Types.FLOAT, new PostgresFloatColumnManager());
+        managers.put(Types.STRING, new PostgresStringColumnManager());
+        return DefaultResultSetManager.fromManagersMap(managers);
     }
 
     @Override

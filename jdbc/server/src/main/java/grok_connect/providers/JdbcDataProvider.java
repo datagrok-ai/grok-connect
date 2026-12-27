@@ -582,7 +582,7 @@ public abstract class JdbcDataProvider extends DataProvider {
             int rowCount = 0;
             do {
                 rowCount++;
-                if (!dryRun && queryMonitor.checkCancelledIdResultSet(queryRun.id)) {
+                if (!dryRun && (rowCount & 0xF) == 1 && queryMonitor.checkCancelledIdResultSet(queryRun.id)) {
                     logger.info("Query was canceled");
                     queryMonitor.removeResultSet(queryRun.id);
                     throw new QueryCancelledByUser();

@@ -63,8 +63,11 @@ public class BigIntColumn extends AbstractColumn<Object> {
             ints.encode(buf);
             return;
         }
+        StringColumn strings = toStrings();
+        if (CruxDdt.encode(CruxDdt.KIND_BIGINT, strings, buf))
+            return;
         buf.writeInt32(1);
-        toStrings().encode(buf);
+        strings.encode(buf);
     }
 
     @Override

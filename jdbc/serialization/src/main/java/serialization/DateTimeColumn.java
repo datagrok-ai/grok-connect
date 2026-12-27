@@ -8,6 +8,9 @@ public class DateTimeColumn extends AbstractColumn<Double> {
     private static final String TYPE = Types.DATE_TIME;
     private static final long MICROS_PER_DAY = 86_400_000_000L;
     private static final int MICROSECOND = 7;
+    // the years the reader's Int16 holds, and not its missing value (year 1), as in the native encoder
+    private static final long MIN_COMPONENTS = -62_135_510_400_000_000L;
+    private static final long MAX_COMPONENTS = 253_402_300_799_999_999L;
 
     // dateTime:int (id 2) when its components beat dateTime:microseconds; false restores id 3 only.
     public static boolean COMPONENT_ENCODER =
@@ -53,20 +56,20 @@ public class DateTimeColumn extends AbstractColumn<Double> {
     // Layout of DateTimeIntEncoder.encode (date_time_column_encoders.dart:228-258): per component a present flag,
     // then the widened values as a nested IntColumn payload; a component is absent only when all its values are 0
     // (_setDataValue allocates on the first non-zero), year/month/day are always present. Unless [force], nothing is
-    // written and false is returned when the payload is not smaller than length * 8 or when a microsecond component
-    // exists - dart2js rounds microseconds to milliseconds in DateTime.utc (core_patch.dart:256), so the browser
-    // reader could not restore them.
+    // written and false is returned when the payload is not smaller than length * 8 or a value does not fit them.
     boolean encodeComponents(BufferAccessor buf, boolean force) {
+        if (!force && !fitComponents())
+            return false;
         int[][] components = components();
         IntColumn.Encoding[] encodings = new IntColumn.Encoding[8];
         long payloadBytes = 8;
         for (int c = 0; c < 8; c++) {
             if (c >= 3 && allZero(components[c]))
                 continue;
-            encodings[c] = IntColumn.Encoding.choose(components[c], length);
+            encodings[c] = IntColumn.Encoding.choose(components[c], length, buf.readerLevel);
             payloadBytes += 4 + encodings[c].size;
         }
-        if (!force && (encodings[MICROSECOND] != null || payloadBytes >= length * 8L))
+        if (!force && payloadBytes >= length * 8L)
             return false;
 
         buf.writeInt32(2);
@@ -74,6 +77,16 @@ public class DateTimeColumn extends AbstractColumn<Double> {
             buf.writeInt8((byte) (encodings[c] != null ? 1 : 0));
             if (encodings[c] != null)
                 encodings[c].write(buf, components[c], length);
+        }
+        return true;
+    }
+
+    // dart2js rounds microseconds to milliseconds in DateTime.utc (core_patch.dart:256): the browser could not restore them
+    private boolean fitComponents() {
+        for (int n = 0; n < length; n++) {
+            long micros = (long) data[n];
+            if (data[n] != FloatColumn.None && (micros % 1000 != 0 || micros < MIN_COMPONENTS || micros > MAX_COMPONENTS))
+                return false;
         }
         return true;
     }

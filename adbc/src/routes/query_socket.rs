@@ -1,6 +1,8 @@
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::IntoResponse;
+use crate::crux_ddt::CruxDdt;
+use crate::d42;
 use crate::dict_encode::{maybe_encode_batch, DictEncodeConfig};
 use crate::protocol::{DataQueryRunResult, FuncCall};
 use crate::state::AppState;
@@ -11,8 +13,8 @@ use tracing::{info, error, warn};
 /// would back-pressure CloudFetch downloads.
 const BATCH_CHANNEL_SIZE: usize = 32;
 
-/// Buffer of 2 gives perfect pipelining (drain produces chunk N+1 while main
-/// sends chunk N) with one slot of jitter tolerance, without bloating RAM.
+/// Chunks being encoded or waiting to be sent, besides the one being sent: they are
+/// encoded at the same time, each by its own task, and sent in order.
 const CHUNK_CHANNEL_SIZE: usize = 2;
 
 /// Chunking strategy — mirrors Java `grok_connect`'s `QueryManager`:
@@ -57,6 +59,14 @@ struct ChunkStrategy {
     /// unless overridden by `DICT_ENCODE_STRINGS` env or `meta.dictEncodeStrings`
     /// per-query option.
     dict_encode: Option<DictEncodeConfig>,
+    /// Send d42 instead of Arrow IPC: the caller reads what we write (`d42Level`).
+    d42: bool,
+    /// 64-bit integers go as `int` while they fit (d42 only).
+    int8_as_int32: bool,
+    /// Gzip level of d42 chunks; `None` leaves them plain.
+    gzip_level: Option<u32>,
+    /// Whether the first chunk is gzipped too.
+    gzip_first: bool,
 }
 
 impl ChunkStrategy {
@@ -82,6 +92,12 @@ impl ChunkStrategy {
             exact_rows: None,
             init_exact_rows: None,
             dict_encode,
+            d42: Self::number_option(call, "d42Level").is_some_and(|level| level >= d42::LEVEL as f64),
+            int8_as_int32: Self::flag_option(call, "int8AsInt32"),
+            gzip_level: Self::flag_option(call, "compressChunks")
+                .then(|| Self::number_option(call, "gzipLevel").unwrap_or(1.0).clamp(1.0, 9.0) as u32),
+            // as Java's QueryManager.gzipChunk
+            gzip_first: Self::lookup_option(call, "initConnectFetchSize").is_some_and(|v| !v.is_null() && v.as_f64() != Some(100.0)),
         };
 
         // Per-query overrides from FuncCall.options, same keys as Java:
@@ -129,6 +145,15 @@ impl ChunkStrategy {
         strat
     }
 
+    fn flag_option(call: &FuncCall, key: &str) -> bool {
+        Self::lookup_option(call, key).is_some_and(|v| v.as_bool() == Some(true) || v.as_str() == Some("true"))
+    }
+
+    fn number_option(call: &FuncCall, key: &str) -> Option<f64> {
+        let v = Self::lookup_option(call, key)?;
+        v.as_f64().or_else(|| v.as_str()?.parse().ok())
+    }
+
     /// Look up an option in either FuncCall.options or DataQuery.options, with
     /// or without the `meta.` prefix.
     fn lookup_option<'a>(call: &'a FuncCall, key: &str) -> Option<&'a serde_json::Value> {
@@ -150,7 +175,7 @@ fn clamp_rows(n: usize) -> usize {
     n.clamp(MIN_FETCH_ROWS, MAX_FETCH_ROWS)
 }
 
-/// WS /query_socket — streaming query execution with Arrow IPC output.
+/// WS /query_socket — streaming query execution with d42 or Arrow IPC output.
 pub async fn query_socket_upgrade(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
@@ -162,8 +187,8 @@ pub async fn query_socket_upgrade(
 ///
 /// 1. Send "CONNECTED"
 /// 2. Receive "QUERY <json>" → parse FuncCall, start query execution
-/// 3. For each chunk (accumulated RecordBatches → Arrow IPC):
-///    a. Send "DATAFRAME PART SIZE: <len> format=arrow-ipc"
+/// 3. For each chunk (accumulated RecordBatches → d42 or Arrow IPC):
+///    a. Send "DATAFRAME PART SIZE: <len> format=arrow-ipc", or for d42 "DATAFRAME PART SIZE: <len>[ gzip=true]"
 ///    b. Receive "DATAFRAME PART SIZE RECEIVED" → send binary chunk
 ///    c. Receive "PART OK"
 /// 4. Send "COMPLETED <chunkCount>"
@@ -216,25 +241,49 @@ async fn handle_query_socket(mut socket: WebSocket, state: AppState) {
     let mut t_ws_total: u128 = 0;
     let stream_start = std::time::Instant::now();
 
-    // Pipelined streaming, mirrors Java SessionHandler's CompletableFuture pattern:
-    // a separate task accumulates RecordBatches into ready-to-send IPC chunks while
-    // the main loop sends the previous chunk over WebSocket. The two run concurrently
-    // — ADBC keeps downloading and serializing while WS is busy with the prior chunk.
-    let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(CHUNK_CHANNEL_SIZE);
+    // One task gathers RecordBatches into chunks, each encoded by a task of its own,
+    // while this loop sends the previous ones: the driver keeps downloading meanwhile.
+    let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::channel::<ChunkTask>(CHUNK_CHANNEL_SIZE);
     let drain_handle = tokio::spawn(drain_batches_to_chunks(rx, chunk_tx, strategy));
+    let mut t_serialize_total: u128 = 0;
 
-    while let Some(ipc_bytes) = chunk_rx.recv().await {
-        total_bytes += ipc_bytes.len();
-        let t_ws = std::time::Instant::now();
-        if let Err(e) = send_chunk_bytes(&mut socket, ipc_bytes, &mut chunk_count).await {
-            error!(error = %e, "Failed to send chunk");
-            stream_error = Some(format!("{}", e));
+    while let Some(task) = chunk_rx.recv().await {
+        let sent = match task.await {
+            Ok(Ok(chunk)) => {
+                total_bytes += chunk.bytes.len();
+                t_serialize_total += chunk.serialize_micros;
+                let t_ws = std::time::Instant::now();
+                let sent = send_chunk(&mut socket, chunk, &mut chunk_count).await;
+                t_ws_total += t_ws.elapsed().as_micros();
+                sent
+            }
+            Ok(Err(e)) => Err(e.context("Failed to encode the result")),
+            Err(e) => Err(anyhow::anyhow!("Failed to encode the result: {}", e)),
+        };
+        if let Err(e) = sent {
+            error!(error = %format!("{:#}", e), "Failed to send chunk");
+            stream_error = Some(format!("{:#}", e));
             break;
         }
-        t_ws_total += t_ws.elapsed().as_micros();
     }
 
-    let (t_recv_total, t_serialize_total) = drain_handle.await.unwrap_or((0, 0));
+    // the client hears of an error before the query, which may be waiting for its next rows, ends
+    if let Some(err) = &stream_error {
+        let _ = send_error(&mut socket, err).await;
+        drain_handle.abort();
+    }
+    drop(chunk_rx);
+    let t_recv_total = match drain_handle.await {
+        Ok(micros) => micros,
+        Err(e) => {
+            if stream_error.is_none() {
+                let err = format!("Failed to read the result: {}", e);
+                let _ = send_error(&mut socket, &err).await;
+                stream_error = Some(err);
+            }
+            0
+        }
+    };
 
     info!(
         total_ms = stream_start.elapsed().as_millis() as u64,
@@ -262,8 +311,7 @@ async fn handle_query_socket(mut socket: WebSocket, state: AppState) {
         Ok(Ok(())) => {}
     }
 
-    if let Some(err) = stream_error {
-        let _ = send_error(&mut socket, &err).await;
+    if stream_error.is_some() {
         return;
     }
 
@@ -285,8 +333,18 @@ async fn handle_query_socket(mut socket: WebSocket, state: AppState) {
     info!(chunks = chunk_count, "WebSocket query completed (streaming)");
 }
 
-/// Drain RecordBatches from the producer and forward Arrow-IPC-encoded chunks
-/// to the WebSocket sender. Flushing mirrors Java `QueryManager`:
+/// A chunk ready to send.
+struct Chunk {
+    bytes: Vec<u8>,
+    /// What follows the size in the announcement.
+    announce: &'static str,
+    serialize_micros: u128,
+}
+
+type ChunkTask = tokio::task::JoinHandle<anyhow::Result<Chunk>>;
+
+/// Gather RecordBatches from the producer into chunks and hand their encoding
+/// tasks to the WebSocket sender, in order. Flushing mirrors Java `QueryManager`:
 ///
 /// - The first chunk uses the smaller `init_target_bytes` (or
 ///   `init_exact_rows` if supplied) so the client gets something back fast
@@ -295,18 +353,18 @@ async fn handle_query_socket(mut socket: WebSocket, state: AppState) {
 ///   `max_rows` regardless of byte size so tables with tiny rows don't
 ///   accumulate millions of rows in a single buffer.
 ///
-/// Returns (total recv micros, total serialize micros) for diagnostics.
+/// Returns total recv micros for diagnostics.
 async fn drain_batches_to_chunks(
     mut rx: tokio::sync::mpsc::Receiver<arrow::record_batch::RecordBatch>,
-    chunk_tx: tokio::sync::mpsc::Sender<Vec<u8>>,
+    chunk_tx: tokio::sync::mpsc::Sender<ChunkTask>,
     strategy: ChunkStrategy,
-) -> (u128, u128) {
+) -> u128 {
     let mut pending: Vec<arrow::record_batch::RecordBatch> = Vec::new();
     let mut pending_rows: usize = 0;
     let mut pending_bytes: usize = 0;
-    let mut serialize_total: u128 = 0;
+    let mut encoder: Option<ChunkEncoder> = None;
     let mut recv_total: u128 = 0;
-    let mut sent_first_chunk = false;
+    let mut chunks: usize = 0;
 
     loop {
         let t = std::time::Instant::now();
@@ -324,7 +382,7 @@ async fn drain_batches_to_chunks(
         // `setFetchSize` row-form path and is how we get apples-to-apples
         // benchmark comparisons. Otherwise fall back to the byte target
         // capped by `max_rows`.
-        let should_flush = if !sent_first_chunk {
+        let should_flush = if chunks == 0 {
             if let Some(rows) = strategy.init_exact_rows {
                 pending_rows >= rows
             }
@@ -344,30 +402,59 @@ async fn drain_batches_to_chunks(
         };
 
         if should_flush {
-            let t = std::time::Instant::now();
-            let ipc_bytes = match serialize_pending(&pending, strategy.dict_encode) {
-                Ok(b) => b,
-                Err(_) => break,
-            };
-            serialize_total += t.elapsed().as_micros();
-            pending.clear();
-            pending_rows = 0;
-            pending_bytes = 0;
-            if chunk_tx.send(ipc_bytes).await.is_err() {
-                return (recv_total, serialize_total);
+            chunks += 1;
+            let batches = std::mem::take(&mut pending);
+            (pending_rows, pending_bytes) = (0, 0);
+            let task = encoder.get_or_insert_with(|| ChunkEncoder::new(&batches, strategy)).start(batches, chunks);
+            if chunk_tx.send(task).await.is_err() {
+                return recv_total;
             }
-            sent_first_chunk = true;
         }
     }
 
     if !pending.is_empty() {
-        let t = std::time::Instant::now();
-        if let Ok(ipc_bytes) = serialize_pending(&pending, strategy.dict_encode) {
-            serialize_total += t.elapsed().as_micros();
-            let _ = chunk_tx.send(ipc_bytes).await;
-        }
+        let task = encoder.get_or_insert_with(|| ChunkEncoder::new(&pending, strategy)).start(pending, chunks + 1);
+        let _ = chunk_tx.send(task).await;
     }
-    (recv_total, serialize_total)
+    recv_total
+}
+
+/// Encodes the chunks of one query: all as d42 when the caller reads it, the library is there and it has every
+/// column's type, otherwise all as Arrow IPC.
+struct ChunkEncoder {
+    strategy: ChunkStrategy,
+    d42: Option<(&'static CruxDdt, d42::Plan)>,
+}
+
+impl ChunkEncoder {
+    fn new(batches: &[arrow::record_batch::RecordBatch], strategy: ChunkStrategy) -> Self {
+        let d42 = strategy.d42.then(CruxDdt::get).flatten()
+            .and_then(|library| Some((library, d42::Plan::new(&batches[0].schema(), strategy.int8_as_int32)?)));
+        ChunkEncoder { strategy, d42 }
+    }
+
+    /// Starts encoding chunk `number` (from 1); called in order.
+    fn start(&mut self, batches: Vec<arrow::record_batch::RecordBatch>, number: usize) -> ChunkTask {
+        let strategy = self.strategy;
+        let d42 = self.d42.as_mut().map(|(library, plan)| {
+            plan.see(&batches);
+            (*library, plan.clone())
+        });
+        tokio::task::spawn_blocking(move || {
+            let t = std::time::Instant::now();
+            let (bytes, announce) = match d42 {
+                None => (serialize_pending(&batches, strategy.dict_encode)?, " format=arrow-ipc"),
+                Some((library, plan)) => {
+                    let bytes = d42::encode(library, &plan, &batches, number)?;
+                    match strategy.gzip_level.filter(|_| number > 1 || strategy.gzip_first) {
+                        Some(level) => (d42::gzip(&bytes, level)?, " gzip=true"),
+                        None => (bytes, ""),
+                    }
+                }
+            };
+            Ok(Chunk { bytes, announce, serialize_micros: t.elapsed().as_micros() })
+        })
+    }
 }
 
 /// Dict-encode and serialise a group of pending batches to an Arrow IPC stream.
@@ -397,21 +484,20 @@ fn serialize_pending(
     }
 }
 
-/// Send pre-serialized IPC bytes through the WebSocket protocol.
-async fn send_chunk_bytes(
+/// Send an encoded chunk through the WebSocket protocol.
+async fn send_chunk(
     socket: &mut WebSocket,
-    ipc_bytes: Vec<u8>,
+    chunk: Chunk,
     chunk_count: &mut i32,
 ) -> anyhow::Result<()> {
-    let len = ipc_bytes.len();
-    send_text(socket, &format!("DATAFRAME PART SIZE: {} format=arrow-ipc", len)).await?;
+    send_text(socket, &format!("DATAFRAME PART SIZE: {}{}", chunk.bytes.len(), chunk.announce)).await?;
 
     let ack = receive_text(socket).await?;
     if !ack.contains("DATAFRAME PART SIZE RECEIVED") {
         anyhow::bail!("Expected DATAFRAME PART SIZE RECEIVED, got: {}", ack);
     }
 
-    socket.send(Message::Binary(ipc_bytes.into())).await?;
+    socket.send(Message::Binary(chunk.bytes.into())).await?;
 
     let ok = receive_text(socket).await?;
     if !ok.contains("PART OK") {
@@ -453,4 +539,35 @@ async fn receive_query(socket: &mut WebSocket) -> anyhow::Result<FuncCall> {
         .ok_or_else(|| anyhow::anyhow!("Expected 'QUERY <json>', got: {}", &msg[..msg.len().min(100)]))?;
     let call: FuncCall = serde_json::from_str(json_str)?;
     Ok(call)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arrow::array::{ArrayRef, Int32Array, StringArray};
+    use arrow::record_batch::RecordBatch;
+    use std::sync::Arc;
+
+    /// A batch that cannot be put in one chunk with those before it must fail the query, not end it early.
+    #[tokio::test]
+    async fn an_encoding_error_reaches_the_sender() {
+        let call: FuncCall = serde_json::from_value(serde_json::json!({
+            "id": "1", "func": {"query": "", "connection": {"dataSource": "x"}},
+            "options": {"connectFetchSize": 100, "initConnectFetchSize": 100}
+        })).unwrap();
+        let ints = RecordBatch::try_from_iter([("a", Arc::new(Int32Array::from(vec![1; 60])) as ArrayRef)]).unwrap();
+        let strings = RecordBatch::try_from_iter([("a", Arc::new(StringArray::from(vec!["x"; 60])) as ArrayRef)]).unwrap();
+        for last in [strings.clone(), strings.slice(0, 10)] {
+            let (tx, rx) = tokio::sync::mpsc::channel(8);
+            let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::channel(8);
+            for batch in [ints.clone(), ints.clone(), ints.clone(), last] {
+                tx.send(batch).await.unwrap();
+            }
+            drop(tx);
+            drain_batches_to_chunks(rx, chunk_tx, ChunkStrategy::from_env_and_call(&call)).await;
+            assert!(chunk_rx.recv().await.unwrap().await.unwrap().is_ok());
+            assert!(chunk_rx.recv().await.unwrap().await.unwrap().is_err());
+            assert!(chunk_rx.recv().await.is_none());
+        }
+    }
 }

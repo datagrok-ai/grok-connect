@@ -153,6 +153,20 @@ public class IntColumnEncoderSelectionTest {
     }
 
     @Test
+    public void readerLevelOfTheBufferAllowsLevel2Encoders() {
+        IntColumn.WRITER_LEVEL = 1;
+        int[] values = new Random(1).ints(1000, 0, 100_000).toArray();
+        values[5] = N;
+        BufferAccessor old = new BufferAccessor(), level3 = new BufferAccessor();
+        level3.readerLevel = 3;
+        new IntColumn("c", values).encode(old);
+        new IntColumn("c", values).encode(level3);
+        Assertions.assertEquals(1, encoderId(old.toUint8List()));
+        Assertions.assertEquals(5, encoderId(level3.toUint8List()));
+        Assertions.assertArrayEquals(values, (int[]) decode(level3.toUint8List()).toArray());
+    }
+
+    @Test
     public void switchOffRestoresRaw() {
         IntColumn.ADVANCED_ENCODERS = false;
         assertEncodes(sequential(1000), 1);

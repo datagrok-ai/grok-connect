@@ -225,6 +225,24 @@ class PostgresDataProviderTest extends ContainerizedProviderBaseTest {
         Assertions.assertEquals(2, actual.rowCount);
     }
 
+    @DisplayName("Values are the same as text and in the binary format, which the driver takes from the fifth run on")
+    @Test
+    public void binaryAndText_sameValues() throws Exception {
+        String sql = "SELECT i, i / 7.0::float8 AS f8, (i / 7.0)::float4 AS f4, (i / 3.0)::numeric AS n, 'x' || i AS s, "
+                + "timestamp '4713-01-01 00:00:00.5 BC' + i * interval '1 day' AS bc, timestamp '2020-01-01' + i * interval '1.000001 second' AS ts, "
+                + "timestamptz '2020-01-01 00:00+03' AS tz, date '1500-01-01' + i AS d, time '10:00' AS tm, 'infinity'::float8 AS inf, "
+                + "'NaN'::float8 AS nan, null::float8 AS nf, null::text AS ns, null::timestamp AS nt FROM generate_series(1, 5) i";
+        DataFrame text = execute(sql);
+        for (int i = 0; i < 6; i++)
+            Assertions.assertTrue(dataFrameComparator.isDataFramesEqual(text, execute(sql)));
+    }
+
+    private DataFrame execute(String sql) throws Exception {
+        FuncCall funcCall = FuncCallBuilder.fromQuery(sql);
+        funcCall.func.connection = connection;
+        return provider.execute(funcCall);
+    }
+
     @DisplayName("Parameters support for datetime")
     @ParameterizedTest(name = "{index} : {0}")
     @MethodSource("grok_connect.providers.arguments_provider.CommonObjectsMother#checkDatesParameterSupport_ok")

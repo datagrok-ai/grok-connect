@@ -121,6 +121,10 @@ public class DataFrame implements Taggable {
         return new TablesBlob(new DataFrame[] {this});
     }
 
+    public TablesBlob toBlob(int readerLevel, boolean laterPart) {
+        return new TablesBlob(new DataFrame[] {this}, readerLevel, laterPart);
+    }
+
     public byte[] toByteArray() {
         return toBlob().toByteArray();
     }

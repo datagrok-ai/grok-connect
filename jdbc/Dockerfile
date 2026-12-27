@@ -82,6 +82,9 @@ RUN addgroup -S -g 2001 grok ; \
 
 COPY --chown=grok:grok --from=grok_connect_builder ${GROK_CONNECT_DIR} ${GROK_CONNECT_DIR}
 COPY $GROK_CONNECT_SOURCE_DIR/server/northwind ${HOME_DIR}/northwind
+# The Crux ddt library when it was fetched (../native/README.md); without it the Java encoders write the results.
+COPY $GROK_CONNECT_SOURCE_DIR/native/ /usr/lib/crux_ddt/
+ENV GROK_CRUX_DDT_LIB=/usr/lib/crux_ddt/libcrux_ddt.so
 # https://docs.aws.amazon.com/sdk-for-java/v1/developer-guide/jvm-ttl-dns.html
 RUN echo "networkaddress.cache.ttl=5" >> ${JAVA_HOME}/lib/security/java.security ; \
     java -version

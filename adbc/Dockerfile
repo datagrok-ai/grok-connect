@@ -165,6 +165,10 @@ COPY --from=adbc-snowflake-driver /drivers/libadbc_driver_snowflake.so /usr/loca
 ENV ADBC_BIGQUERY_DRIVER=/usr/local/lib/libadbc_driver_bigquery.so
 ENV LD_LIBRARY_PATH=/usr/local/lib
 
+# The Crux ddt library when it was fetched (../native/README.md); without it results go out as Arrow IPC.
+COPY native/ /usr/lib/crux_ddt/
+ENV GROK_CRUX_DDT_LIB=/usr/lib/crux_ddt/libcrux_ddt.so
+
 EXPOSE 1234
 
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s \

@@ -2,3 +2,7 @@
 *.iml
 *.orig
 .DS_Store
+
+# the prebuilt Crux ddt library (native/README.md)
+*/native/*.so
+*/native/*.part

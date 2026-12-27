@@ -38,6 +38,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -415,7 +416,7 @@ public class SessionHandlerGzipChunkTest {
             gate = release;
             d.handler.onMessage("DATAFRAME PART SIZE RECEIVED");
             Assertions.assertTrue(blocked.await(10, TimeUnit.SECONDS), "fetch(3) must be parked mid-row");
-            CompletableFuture<?> serializing = d.field("completableFuture");
+            CompletableFuture<?> serializing = d.<Deque<CompletableFuture<?>>>field("ahead").peek();
             CompletableFuture<?> fetching = d.field("fetchFuture");
             Assertions.assertFalse(fetching.isDone());
             long releaseDelayMs = 300;

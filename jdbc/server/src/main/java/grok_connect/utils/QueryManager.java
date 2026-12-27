@@ -34,6 +34,7 @@ public class QueryManager {
     public static final String INT8_AS_INT32_KEY = "int8AsInt32";
     public static final String COMPRESS_CHUNKS_KEY = "compressChunks";
     public static final String GZIP_LEVEL_KEY = "gzipLevel";
+    public static final String D42_LEVEL_KEY = "d42Level";
     public static final String COLUMN_TIMINGS_KEY = "columnTimings";
     public static final String ALLOW_COL_TYPE_CHANGE_TAG = "ALLOW_COL_TYPE_CHANGE";
     private static final int DEFAULT_GZIP_LEVEL = 1;
@@ -56,7 +57,6 @@ public class QueryManager {
     private boolean isFinished = false;
     private boolean supportsFetchSize = true;
     private boolean committed;
-    private volatile float lastWireBytesPerRow;
     private boolean hasDowncast;
 
     public QueryManager(String message) {
@@ -124,7 +124,7 @@ public class QueryManager {
         return getSubDF(dfNumber, 0);
     }
 
-    /** {@code wireBytesPerRow} (the caller's snapshot of {@link #getWireBytesPerRow()}, 0 = unknown) sizes the chunk
+    /** {@code wireBytesPerRow} (serialized, of a chunk the caller chooses, 0 = unknown) sizes the chunk
      *  after this one, so the decision does not depend on which serialize has completed while this fetch runs. */
     public DataFrame getSubDF(int dfNumber, float wireBytesPerRow) throws SQLException, QueryCancelledByUser {
         DataFrame df = new DataFrame();
@@ -196,15 +196,6 @@ public class QueryManager {
         return Boolean.TRUE.equals(query.aux.get(DataProvider.RAW_WRITE_DETECTED));
     }
 
-    public void reportSerialized(int bytes, int rows) {
-        if (rows > 0)
-            lastWireBytesPerRow = bytes / (float) rows;
-    }
-
-    public float getWireBytesPerRow() {
-        return lastWireBytesPerRow;
-    }
-
     void tagChunk(DataFrame df, int dfNumber) {
         df.setTag(CHUNK_NUMBER_TAG, String.valueOf(dfNumber));
         if (dfNumber == 1)
@@ -241,6 +232,12 @@ public class QueryManager {
             return DEFAULT_GZIP_LEVEL;
         int value = level instanceof Number ? ((Number) level).intValue() : Double.valueOf(level.toString()).intValue();
         return Math.min(Math.max(1, value), 9);
+    }
+
+    // The writer level the caller reads (Datlas states it); 1 when it says nothing.
+    public static int d42Level(Map<String, Object> options) {
+        Object level = options.get(D42_LEVEL_KEY);
+        return level instanceof Number ? ((Number) level).intValue() : 1;
     }
 
     private static boolean hasDowncastColumn(DataFrame df) {
