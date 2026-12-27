@@ -7,11 +7,13 @@ on:
       - 'release/**'
     paths:
       - 'jdbc/**'
+      - 'native/**'
       - '.github/workflows/jdbc.yaml'
       - '.github/scripts/jdbc_smoke_test.sh'
   pull_request:
     paths:
       - 'jdbc/**'
+      - 'native/**'
       - '.github/workflows/jdbc.yaml'
       - '.github/scripts/jdbc_smoke_test.sh'
 

@@ -11,8 +11,8 @@ QUERY options). It is a prebuilt binary of a private repository, called through 
 | ADBC (`src/crux_ddt.rs`, `src/d42.rs`) | results go out as d42, which Datlas relays | Arrow IPC, which Datlas re-encodes |
 
 - `crux_ddt.json` pins a crux-core release (`ddt-ffi-v<n>`) and the sha256 of each file: `x64` (glibc, the ADBC image)
-  and `x64-musl` (Alpine, the JDBC image). No release is pinned yet: the first one with `ddt_d42_column` and a musl
-  build is `ddt-ffi-v5`.
+  and `x64-musl` (Alpine, the JDBC image). A change here rebuilds both images. The first release with
+  `ddt_d42_column` and a musl build is `ddt-ffi-v5`.
 - `fetch.sh <x64|x64-musl> <file>` downloads it with `GH_TOKEN`; without a token or a pin it does nothing and succeeds.
 - The images copy `jdbc/native/` and `adbc/native/` (ignored by git but for `.gitkeep`). CI runs `fetch.sh` before
   building, its token the secret `CRUX_CORE_READ_TOKEN`.

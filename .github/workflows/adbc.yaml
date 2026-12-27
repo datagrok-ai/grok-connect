@@ -7,10 +7,12 @@ on:
       - 'release/**'
     paths:
       - 'adbc/**'
+      - 'native/**'
       - '.github/workflows/adbc.yaml'
   pull_request:
     paths:
       - 'adbc/**'
+      - 'native/**'
       - '.github/workflows/adbc.yaml'
 
 concurrency:
