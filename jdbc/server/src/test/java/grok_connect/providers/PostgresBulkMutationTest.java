@@ -448,7 +448,7 @@ class PostgresBulkMutationTest extends ContainerizedProviderBaseTest {
         FuncCall query = grok_connect.providers.utils.FuncCallBuilder.fromQuery("SELECT ts FROM mut_us_probe ORDER BY seq");
         query.func.connection = connection;
         DataFrame back = provider.execute(query);
-        DateTimeColumn col = (DateTimeColumn) back.getColumn(0);
+        Column<?> col = back.getColumn(0);
         Assertions.assertEquals((double) expected[0], col.get(0), "query read-back lost datetime precision");
         Assertions.assertEquals(789123L, Math.floorMod((long) (double) col.get(0), 1_000_000L),
                 "the µs fraction must survive the query read-back");
