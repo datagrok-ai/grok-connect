@@ -103,7 +103,7 @@ public class OracleObjectsMother {
                 new DateTimeColumn("dat", parser.parseDatesToDoubles(datePattern,
                                 now.toString(),
                                 dayOfMonth == 1 ? null : yesterday.toString(),
-                                lastDayOfWeek.getMonthValue() >  lastDayOfMonth.getMonthValue() || lastDayOfWeek.equals(now)?
+                                lastDayOfWeek.isAfter(lastDayOfMonth) || lastDayOfWeek.equals(now)?
                                         null : lastDayOfWeek.toString())));
         FuncCall funcCall3 = FuncCallBuilder.getBuilder()
                 .addQuery("--input: string dat = \"this month\" {pattern: datetime}\n"
@@ -159,8 +159,7 @@ public class OracleObjectsMother {
         // --input: string date = "anytime" {pattern: datetime}
         DataFrame expected7 = DataFrame.fromColumns(
                 new DateTimeColumn("dat", parser.parseDatesToDoubles(datePattern, now.toString(),
-                                yesterday.toString(), lastDayOfWeek.getYear() >  now.getYear() || lastDayOfWeek.equals(now)?
-                                        null : lastDayOfWeek.toString(), dayOfLastYear.toString(),
+                                yesterday.toString(), lastDayOfWeek.equals(now) ? null : lastDayOfWeek.toString(), dayOfLastYear.toString(),
                                 "2021-04-09")));
         FuncCall funcCall7 = FuncCallBuilder.getBuilder()
                 .addQuery( "--input: string dat = \"anytime\" {pattern: datetime}\n"
@@ -195,7 +194,7 @@ public class OracleObjectsMother {
         // --input: string date = "after 1/1/2022" {pattern: datetime}
         DataFrame expected9 = DataFrame.fromColumns(
                 new DateTimeColumn("dat", parser.parseDatesToDoubles(datePattern, now.toString(),
-                                yesterday.toString(), lastDayOfWeek.toString(), dayOfLastYear.toString())));
+                                yesterday.toString(), lastDayOfWeek.equals(now) ? null : lastDayOfWeek.toString(), dayOfLastYear.toString())));
         FuncCall funcCall10 = FuncCallBuilder.getBuilder()
                 .addQuery("--input: string dat = \"after 1/1/2022\" {pattern: datetime}\n"
                         + "SELECT TO_DATE(TO_CHAR (dat, 'YYYY-MM-DD'), 'YYYY-MM-DD') AS DAT FROM dates_patterns WHERE @dat(dat)\n"

@@ -1,8 +1,8 @@
 {
   "repo": "datagrok-ai/crux-core",
-  "tag": null,
+  "tag": "ddt-ffi-v5",
   "sha256": {
-    "x64": null,
-    "x64-musl": null
+    "x64": "7b11a3087c5a25b6691fb2efa99fe9b62f14e7099e81a7ea9917582c04a4328b",
+    "x64-musl": "c5f3aec312275c18bf8e29c67798ab09ef6397a84f64414db9dbd3120a9bbc93"
   }
 }

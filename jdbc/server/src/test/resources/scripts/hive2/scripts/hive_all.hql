@@ -75,7 +75,7 @@ create external table if not exists dates_patterns (dat date);
 
 insert into dates_patterns (dat) select current_date;
 insert into dates_patterns (dat) select date_sub(current_date, 1);
-insert into dates_patterns(dat) select next_day(current_date, "SUN") as dat from dates_patterns WHERE (dat = next_day(current_date, "SUN")) having count(*) = 0;
+insert into dates_patterns(dat) select next_day(date_sub(current_date, 1), "SUN") as dat from dates_patterns WHERE (dat = next_day(date_sub(current_date, 1), "SUN")) having count(*) = 0;
 insert into dates_patterns (dat) select date_sub(current_date, 150);
 insert into dates_patterns (dat) values ('2021-04-09');
 
