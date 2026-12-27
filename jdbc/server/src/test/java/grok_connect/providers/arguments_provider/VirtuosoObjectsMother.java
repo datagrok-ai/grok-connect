@@ -245,7 +245,7 @@ public class VirtuosoObjectsMother {
                 new DateTimeColumn("date", parser.parseDatesToDoubles(datePattern,
                                 now.toString(),
                                 dayOfMonth == 1 ? null : yesterday.toString(),
-                                lastDayOfWeek.getMonthValue() >  lastDayOfMonth.getMonthValue() || lastDayOfWeek.equals(now)?
+                                lastDayOfWeek.isAfter(lastDayOfMonth) || lastDayOfWeek.equals(now)?
                                         null : lastDayOfWeek.toString())));
         FuncCall funcCall3 = FuncCallBuilder.getBuilder()
                 .addQuery("-- input: string date = \"this month\" {pattern: datetime}\n"
@@ -301,8 +301,7 @@ public class VirtuosoObjectsMother {
         // --input: string date = "anytime" {pattern: datetime}
         DataFrame expected7 = DataFrame.fromColumns(
                 new DateTimeColumn("date", parser.parseDatesToDoubles(datePattern, now.toString(),
-                                yesterday.toString(), lastDayOfWeek.getYear() >  now.getYear() || lastDayOfWeek.equals(now)?
-                                        null : lastDayOfWeek.toString(), dayOfLastYear.toString(),
+                                yesterday.toString(), lastDayOfWeek.equals(now) ? null : lastDayOfWeek.toString(), dayOfLastYear.toString(),
                                 "2021-04-09")));
         FuncCall funcCall7 = FuncCallBuilder.getBuilder()
                 .addQuery( "-- input: string date = \"anytime\" {pattern: datetime}\n"
@@ -337,7 +336,7 @@ public class VirtuosoObjectsMother {
         // --input: string date = "after 1/1/2022" {pattern: datetime}
         DataFrame expected9 = DataFrame.fromColumns(
                 new DateTimeColumn("date", parser.parseDatesToDoubles(datePattern, now.toString(),
-                                yesterday.toString(), lastDayOfWeek.toString(), dayOfLastYear.toString())));
+                                yesterday.toString(), lastDayOfWeek.equals(now) ? null : lastDayOfWeek.toString(), dayOfLastYear.toString())));
         FuncCall funcCall10 = FuncCallBuilder.getBuilder()
                 .addQuery("-- input: string date = \"after 1/1/2022\" {pattern: datetime}\n"
                         + "SELECT * FROM dates_patterns WHERE @date(dat);\n"

@@ -425,7 +425,7 @@ public class CassandraObjectsMother {
         DataFrame expected3 = DataFrame.fromColumns(
                 new DateTimeColumn("date", parser.parseDatesToDoubles(datePattern,
                                 dayOfMonth == 1 ? null : yesterday.toString(),
-                                lastDayOfWeek.getMonthValue() >  lastDayOfMonth.getMonthValue() || lastDayOfWeek.equals(now)?
+                                lastDayOfWeek.isAfter(lastDayOfMonth) || lastDayOfWeek.equals(now)?
                                         null : lastDayOfWeek.toString(), now.toString())));
         FuncCall funcCall3 = FuncCallBuilder.getBuilder()
                 .addQuery("-- input: string date = \"this month\" {pattern: datetime}\n"
@@ -504,7 +504,7 @@ public class CassandraObjectsMother {
         // --input: string date = "after 1/1/2022" {pattern: datetime}
         DataFrame expected9 = DataFrame.fromColumns(
                 new DateTimeColumn("date", parser.parseDatesToDoubles(datePattern, yesterday.toString(),
-                                lastDayOfWeek.toString(), dayOfLastYear.toString(), now.toString())));
+                                lastDayOfWeek.equals(now) ? null : lastDayOfWeek.toString(), dayOfLastYear.toString(), now.toString())));
         FuncCall funcCall10 = FuncCallBuilder.getBuilder()
                 .addQuery("-- input: string date = \"after 1/1/2022\" {pattern: datetime}\n"
                         + "SELECT date FROM datagrok.dates_patterns WHERE @date(date) ALLOW FILTERING;\n"

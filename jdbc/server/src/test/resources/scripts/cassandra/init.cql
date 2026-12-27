@@ -81,7 +81,16 @@ AS '
   return com.datastax.driver.core.LocalDate.fromDaysSinceEpoch(Math.toIntExact(now.plusDays(7 - dayOfWeek).toEpochDay()));
 ';
 
-insert into datagrok.dates_patterns (id, date) values(3, lastWeekDay()) if not exists;
+-- On Sundays it is today's row
+CREATE OR REPLACE FUNCTION datagrok.lastWeekDayId()
+CALLED ON NULL INPUT
+RETURNS BIGINT
+LANGUAGE java
+AS '
+  return java.time.LocalDate.now().getDayOfWeek().getValue() == 7 ? 1L : 3L;
+';
+
+insert into datagrok.dates_patterns (id, date) values(lastWeekDayId(), lastWeekDay());
 insert into datagrok.dates_patterns (id, date) values(4, currentDate() - 150d);
 insert into datagrok.dates_patterns (id, date) values(5, '2021-04-09');
 
