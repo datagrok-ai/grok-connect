@@ -34,10 +34,10 @@ final class UnparsedColumn<T> implements Column<T> {
         }
     }
 
-    /// The fetching thread asks, to choose the size of the next chunk: other types than strings are allocated by now.
+    /// The fetching thread asks, to choose the size of the next chunk: the more of the rows held and what is made of them.
     @Override
     public long memoryInBytes() {
-        if (rows == null || !(column instanceof StringColumn))
+        if (rows == null)
             return column.memoryInBytes();
         long bytes = 0;
         int step = 1 + rows.size() / 1000;
@@ -45,7 +45,7 @@ final class UnparsedColumn<T> implements Column<T> {
             byte[] value = rows.get(i).get(index);
             bytes += value == null ? 0 : value.length;
         }
-        return bytes * step * 2 + rows.size() * 16L;
+        return column instanceof StringColumn ? bytes * step * 2 + rows.size() * 16L : Math.max(bytes * step, column.memoryInBytes());
     }
 
     @Override public int getLength() { return rows == null ? column.getLength() : rows.size(); }

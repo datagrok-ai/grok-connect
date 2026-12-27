@@ -98,7 +98,7 @@ interface PostgresValues {
     /// Microseconds, or days for a date, since 2000, as microseconds since 1970.
     private static long binaryTime(byte[] s) {
         long value = big(s, 0, s.length);
-        return s.length == 4 ? value * DAY + EPOCH_2000 : value > MAX ? MAX : value + EPOCH_2000;
+        return Math.abs(value) > (s.length == 4 ? MAX / DAY : MAX) ? MAX : (s.length == 4 ? value * DAY : value) + EPOCH_2000;
     }
 
     /// "2020-01-31", then maybe " 12:34:56", ".123456" and a zone "+05", "-03:30", as microseconds since 1970; MAX for other forms.
@@ -145,7 +145,7 @@ interface PostgresValues {
 
     /// The binary form of numeric: digits of base 10,000.
     private static float numeric(byte[] s) {
-        int count = (int) big(s, 0, 2), exponent = 4 * ((int) big(s, 2, 4) - count + 1), sign = (int) big(s, 4, 6) & 0xFFFF;
+        int count = (int) big(s, 0, 2) & 0xFFFF, exponent = 4 * ((int) big(s, 2, 4) - count + 1), sign = (int) big(s, 4, 6) & 0xFFFF;
         if (sign > 0x4000)
             return sign == 0xD000 ? Float.POSITIVE_INFINITY : sign == 0xF000 ? Float.NEGATIVE_INFINITY : Float.NaN;
         long digits = 0;

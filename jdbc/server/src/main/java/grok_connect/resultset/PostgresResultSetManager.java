@@ -55,9 +55,11 @@ public class PostgresResultSetManager extends DefaultResultSetManager {
 
     @Override
     public Column<?>[] getProcessedColumns() {
+        if (rows.isEmpty())
+            return columns;
         Column<?>[] result = columns.clone();
         for (int i = 0; i < result.length; i++)
-            if (!rows.isEmpty() && parsers[i] != null)
+            if (parsers[i] != null)
                 result[i] = new UnparsedColumn<>(columns[i], parsers[i], rows, i);
         return result;
     }

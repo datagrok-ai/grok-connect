@@ -2,6 +2,7 @@ package grok_connect.resultset;
 
 import grok_connect.managers.datetime_column.DefaultDateTimeColumnManager;
 import grok_connect.managers.float_column.converters.DoubleTypeConverter;
+import grok_connect.providers.PostgresDataProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,6 +17,7 @@ import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
+import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 import java.util.TimeZone;
@@ -71,6 +73,9 @@ class PostgresValuesTest {
         for (int part : new int[]{3, 1, 0x4000, 3, 1, 2345, 6780})
             numeric.putShort((short) part);
         Assertions.assertEquals(-12345.678f, read("numeric", true, numeric.array(), new FloatColumn("a")));
+        // 32,768 digits of base 10,000: the count is not signed
+        ByteBuffer longest = ByteBuffer.allocate(8 + 2 * 32_768).putShort((short) 32_768).putShort((short) 32_767).putShort((short) 0).putShort((short) 0).putShort((short) 1);
+        Assertions.assertEquals(Float.POSITIVE_INFINITY, read("numeric", true, longest.array(), new FloatColumn("a")));
         Assertions.assertEquals(-5, read("int4", true, ByteBuffer.allocate(4).putInt(-5).array(), new IntColumn("a")));
         Assertions.assertEquals(Integer.MIN_VALUE, read("int4", false, "-2147483648".getBytes(StandardCharsets.US_ASCII), new IntColumn("a")));
         Assertions.assertEquals(IntColumn.None, read("int4", true, null, new IntColumn("a")));
@@ -95,10 +100,23 @@ class PostgresValuesTest {
                 Assertions.assertEquals(manager.convert(driver.toTimestampBin(TimeZone.getDefault(), binary, instant), null),
                         read(instant ? "timestamptz" : "timestamp", true, binary, new DateTimeColumn("a")), "" + micros);
         }
-        for (int days : new int[]{0, -1, 9000, -200_000, 3_000_000, Integer.MAX_VALUE, Integer.MIN_VALUE}) {
+        for (int days : new int[]{0, -1, 9000, -200_000, 3_000_000, 213_503_983, Integer.MAX_VALUE, Integer.MIN_VALUE}) {
             byte[] binary = ByteBuffer.allocate(4).putInt(days).array();
             Assertions.assertEquals(manager.convert(driver.toDateBin(TimeZone.getDefault(), binary), null), read("date", true, binary, new DateTimeColumn("a")), "" + days);
         }
+    }
+
+    @Test
+    void rowsHeldCountAsMemory() {
+        byte[] value = "1".repeat(10_000).getBytes(StandardCharsets.US_ASCII);
+        Column<?> column = new UnparsedColumn<>(new FloatColumn("a"), PostgresValues.of("numeric", false), Collections.nCopies(5000, new Tuple(new byte[][]{value})), 0);
+        Assertions.assertTrue(column.memoryInBytes() >= 50_000_000);
+    }
+
+    /// As [QueryManager.dryRun] asks a manager that has read nothing.
+    @Test
+    void noColumnsBeforeAQuery() {
+        Assertions.assertNull(new PostgresDataProvider().getResultSetManager().getProcessedColumns());
     }
 
     @Test
