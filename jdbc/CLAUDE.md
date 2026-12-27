@@ -195,6 +195,11 @@ and the datetime / bigint / complex managers return `false`. The row loop in
 `JdbcDataProvider.getResultSetSubDf` checks cancellation once per row. A converter failure turns
 the column into a `StringColumn` and switches its fast path off.
 
+**Postgres** (`resultset/PostgresResultSetManager`): the fetching thread only keeps the rows as the driver
+has them (`org.postgresql.jdbc.RawRow`). Columns of the types `PostgresValues` parses become
+`UnparsedColumn`s, parsed on the thread that encodes them; the other types, and `int8`, are read as above.
+Forms the parsers do not know go to the driver's own conversion.
+
 **Provider-specific overrides:**
 - `OracleBigIntColumnManager` — handles Oracle `NUMBER` types
 - `SnowflakeBigIntColumnManager` — Snowflake-specific integer handling
