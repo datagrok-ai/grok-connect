@@ -22,7 +22,7 @@ public class EncodePoolTest {
     }
 
     @Test
-    public void manyQueriesUseAThreadPerCpu() {
+    public void manyQueriesUseNoMoreThanAThreadPerCpu() {
         AtomicInteger running = new AtomicInteger(), most = new AtomicInteger();
         List<CompletableFuture<Void>> queries = IntStream.range(0, 20).mapToObj(q -> CompletableFuture.runAsync(() ->
                 EncodePool.forEach(50, i -> {
@@ -46,14 +46,16 @@ public class EncodePoolTest {
             }
         }), r -> new Thread(r).start());
         busy.await();
-        AtomicInteger started = new AtomicInteger();
         int count = THREADS * 4;
-        int[] order = new int[count * 2];
+        // the longest queue a task of the second query saw: with the first one's tasks all taken, only its own are left
+        AtomicInteger queued = new AtomicInteger();
         CompletableFuture<?>[] queries = new CompletableFuture<?>[2];
         for (int q = 0; q < 2; q++) {
             int from = q * count;
-            Thread thread = new Thread(() -> EncodePool.forEach(count, i -> order[from + i] = started.incrementAndGet()));
-            queries[q] = CompletableFuture.runAsync(thread, r -> new Thread(r).start());
+            queries[q] = CompletableFuture.runAsync(() -> EncodePool.forEach(count, i -> {
+                if (from > 0)
+                    queued.accumulateAndGet(EncodePool.queued(), Math::max);
+            }), r -> new Thread(r).start());
             // queued, all of it, before the next one comes
             while (EncodePool.queued() < from + count)
                 Thread.onSpinWait();
@@ -61,8 +63,21 @@ public class EncodePoolTest {
         go.countDown();
         CompletableFuture.allOf(queries).join();
         blocker.join();
-        int firstDone = IntStream.range(0, count).map(i -> order[i]).max().getAsInt();
-        Assertions.assertTrue(firstDone < count + THREADS, "the first query's last task started as number " + firstDone);
+        Assertions.assertTrue(queued.get() < count, queued + " tasks were queued when the second query was served");
+    }
+
+    @Test
+    public void anErrorIsThrownAfterEveryTaskIsDone() {
+        AtomicInteger done = new AtomicInteger();
+        // the Error reboots the server, so the exception before it must not hide it
+        Assertions.assertThrows(OutOfMemoryError.class, () -> EncodePool.forEach(100, i -> {
+            done.incrementAndGet();
+            if (i == 0)
+                throw new IllegalStateException();
+            if (i == 1)
+                throw new OutOfMemoryError();
+        }));
+        Assertions.assertEquals(100, done.get());
     }
 
     @Test

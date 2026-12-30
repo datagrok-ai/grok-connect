@@ -58,11 +58,11 @@ public class SessionHandler {
     private static final int GZIP_SLICE = 256 * 1024;
     // compressed strings do not get smaller: a slice whose sample does not is stored, for the reader's sake too
     private static final int GZIP_SAMPLE = 8 * 1024;
-    // zlib allocates and clears 256 KB for each: as many are kept as were in use at once
-    private static final ConcurrentLinkedDeque<Deflater> DEFLATERS = new ConcurrentLinkedDeque<>();
     private static final String PIPELINE_PROPERTY = "grok.connect.pipelineFetch";
     private static final String PIPELINE_PROPERTY_VALUE = System.getProperty(PIPELINE_PROPERTY);
     private static final int PROCESSORS = Runtime.getRuntime().availableProcessors();
+    // zlib allocates and clears 256 KB for each, so they are reused
+    private static final BlockingQueue<Deflater> DEFLATERS = new ArrayBlockingQueue<>(PROCESSORS);
     // Fetches run one after another, each chunk is encoded meanwhile. With one chunk ahead the two would wait for each other
     private static final int CHUNKS_AHEAD = 3;
     static boolean PIPELINE = pipelineEnabled(PIPELINE_PROPERTY_VALUE, PROCESSORS);
@@ -362,7 +362,8 @@ public class SessionHandler {
                 level = Deflater.NO_COMPRESSION;
             return deflate(deflater, data, from, length, level, last);
         } finally {
-            DEFLATERS.push(deflater);
+            if (!DEFLATERS.offer(deflater))
+                deflater.end();
         }
     }
 

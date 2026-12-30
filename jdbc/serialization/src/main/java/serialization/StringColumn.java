@@ -265,18 +265,22 @@ public class StringColumn extends AbstractColumn<String> {
 
     @Override
     public long memoryInBytes() {
+        return textLength() * 2 + (decoded ? (long) catIndexes.length * 4 : (long) data.length * 16);
+    }
+
+    /// Characters (bytes, where they came as bytes) of the values, of the categories once decoded.
+    long textLength() {
+        long size = 0;
         if (decoded) {
-            long size = 0;
             for (String s : categories)
                 if (s != null)
                     size += s.length();
-            return size * 2 + (long) catIndexes.length * 4;
+            return size;
         }
-        long size = 0;
         for (Object value : data)
             if (value != null)
                 size += value instanceof byte[] bytes ? bytes.length : ((String) value).length();
-        return size * 2 + (long) data.length * 16;
+        return size;
     }
 
     @Override

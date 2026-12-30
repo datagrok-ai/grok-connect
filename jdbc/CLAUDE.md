@@ -315,7 +315,7 @@ SIZE RECEIVED, which bounds live data to two DataFrames and two Frames. With the
 pool task per chunk does fetch + serialize (the previous sequencing; the bytes are identical).
 
 - Encoding: `serialization.EncodePool`, a thread per CPU, tasks in the order they came. The columns of a chunk (from
-  20,000 values or 1 MB) and the gzip slices (from two) run on it while the thread that serializes waits; smaller
+  20,000 values or 1 MB of text) and the gzip slices (from two) run on it while the thread that serializes waits; smaller
   chunks are encoded where they are, so a small query does not queue behind large ones.
 - Fetch sizing: the WS thread snapshots `QueryManager.getWireBytesPerRow()` (serialized bytes/row
   of the last chunk `serialize` reported) when it schedules a fetch and passes it as

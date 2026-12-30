@@ -26,7 +26,7 @@ public class BufferAccessor {
     public boolean laterPart;
 
     private static final int PARALLEL_VALUES = 20_000;
-    private static final int PARALLEL_BYTES = 1 << 20;
+    private static final int PARALLEL_TEXT = 1 << 20;
 
     // Pending header to prepend on toUint8List().
     private byte[] pendingHeader;
@@ -226,9 +226,12 @@ public class BufferAccessor {
             buf.writeColumn(dataFrame.getColumn(n));
             encoded[n] = buf.toUint8List();
         };
-        // few values can be many bytes (long strings)
-        if (dataFrame.rowCount != null && ((long) dataFrame.rowCount * offsets.length >= PARALLEL_VALUES
-                || dataFrame.memoryInBytes() >= PARALLEL_BYTES))
+        long text = 0;
+        for (Column<?> column : dataFrame.getColumns())
+            if (column instanceof StringColumn strings)
+                text += strings.textLength();
+        // few values can be much text
+        if (dataFrame.rowCount != null && ((long) dataFrame.rowCount * offsets.length >= PARALLEL_VALUES || text >= PARALLEL_TEXT))
             EncodePool.forEach(offsets.length, encode);
         else
             IntStream.range(0, offsets.length).forEach(encode);
