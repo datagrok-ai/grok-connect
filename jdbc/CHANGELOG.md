@@ -4,6 +4,8 @@
 
 * Faster streamed queries, JDBC and ADBC: with the optional native library (`native/README.md`) and a Datlas that asks for it (`d42Level`), string columns are written compressed, so chunks are smaller and the browser keeps them compressed. Without either, the output is as before
 * JDBC: columns of a chunk are encoded in parallel, up to three chunks are prepared while one is sent, and a chunk is gzipped in parallel slices (one gzip member); slices that do not compress are stored
+* JDBC: under load, queries take turns: columns and gzip slices are encoded by a thread per CPU in the order they came, not on the common pool, where some queries waited for several others. A few rows of long strings are encoded in parallel too
+* JDBC: zlib's state is reused between gzip slices
 * Postgres: text, numbers, dates and timestamps are read from the bytes the server sent, on the threads that encode the columns, not on the one that fetches rows
 * Fixed: dates after the year 32767 wrapped to another year
 * ADBC: chunks are written as d42, so Datlas relays them instead of decoding Arrow; results with binary, time or nested columns still go as Arrow IPC. 64-bit integers that fit arrive as `int`, as JDBC does (`int8AsInt32`)

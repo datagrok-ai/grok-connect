@@ -3,6 +3,7 @@ package serialization;
 import java.util.*;
 import java.lang.Math;
 import java.nio.charset.*;
+import java.util.function.IntConsumer;
 import java.util.stream.IntStream;
 
 
@@ -25,6 +26,7 @@ public class BufferAccessor {
     public boolean laterPart;
 
     private static final int PARALLEL_VALUES = 20_000;
+    private static final int PARALLEL_TEXT = 1 << 20;
 
     // Pending header to prepend on toUint8List().
     private byte[] pendingHeader;
@@ -217,16 +219,22 @@ public class BufferAccessor {
         writeStringMap(dataFrame.getTags());
         int[] offsets = new int[dataFrame.getColumnCount()];
         byte[][] encoded = new byte[offsets.length][];
-        IntStream columns = IntStream.range(0, offsets.length);
-        if (dataFrame.rowCount != null && (long) dataFrame.rowCount * offsets.length >= PARALLEL_VALUES)
-            columns = columns.parallel();
-        columns.forEach(n -> {
+        IntConsumer encode = n -> {
             BufferAccessor buf = new BufferAccessor();
             buf.readerLevel = readerLevel;
             buf.laterPart = laterPart;
             buf.writeColumn(dataFrame.getColumn(n));
             encoded[n] = buf.toUint8List();
-        });
+        };
+        long text = 0;
+        for (Column<?> column : dataFrame.getColumns())
+            if (column instanceof StringColumn strings)
+                text += strings.textLength();
+        // few values can be much text
+        if (dataFrame.rowCount != null && ((long) dataFrame.rowCount * offsets.length >= PARALLEL_VALUES || text >= PARALLEL_TEXT))
+            EncodePool.forEach(offsets.length, encode);
+        else
+            IntStream.range(0, offsets.length).forEach(encode);
         for (int n = 0; n < offsets.length; n++) {
             offsets[n] = bufPos;
             writeRawBytes(encoded[n]);

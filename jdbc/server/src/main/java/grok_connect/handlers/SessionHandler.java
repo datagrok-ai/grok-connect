@@ -25,8 +25,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.*;
+import java.util.function.IntConsumer;
 import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 import java.util.zip.CRC32;
 import java.util.zip.Deflater;
 import java.util.zip.GZIPOutputStream;
@@ -38,6 +38,7 @@ import org.slf4j.Marker;
 import serialization.BufferAccessor;
 import serialization.Column;
 import serialization.DataFrame;
+import serialization.EncodePool;
 import serialization.TablesBlob;
 
 public class SessionHandler {
@@ -60,6 +61,8 @@ public class SessionHandler {
     private static final String PIPELINE_PROPERTY = "grok.connect.pipelineFetch";
     private static final String PIPELINE_PROPERTY_VALUE = System.getProperty(PIPELINE_PROPERTY);
     private static final int PROCESSORS = Runtime.getRuntime().availableProcessors();
+    // zlib allocates and clears 256 KB for each, so they are reused
+    private static final BlockingQueue<Deflater> DEFLATERS = new ArrayBlockingQueue<>(PROCESSORS);
     // Fetches run one after another, each chunk is encoded meanwhile. With one chunk ahead the two would wait for each other
     private static final int CHUNKS_AHEAD = 3;
     static boolean PIPELINE = pipelineEnabled(PIPELINE_PROPERTY_VALUE, PROCESSORS);
@@ -331,8 +334,13 @@ public class SessionHandler {
     static byte[] gzip(byte[] data, int level) throws IOException {
         int slices = Math.max(1, Math.ceilDiv(data.length, GZIP_SLICE));
         byte[][] deflated = new byte[slices][];
-        IntStream.range(0, slices).parallel().forEach(n -> deflated[n] = deflate(data, n * GZIP_SLICE,
-                Math.min(GZIP_SLICE, data.length - n * GZIP_SLICE), level, n == slices - 1));
+        IntConsumer deflate = n -> deflated[n] = deflate(data, n * GZIP_SLICE,
+                Math.min(GZIP_SLICE, data.length - n * GZIP_SLICE), level, n == slices - 1);
+        // a small result does not wait for the large ones
+        if (slices == 1)
+            deflate.accept(0);
+        else
+            EncodePool.forEach(slices, deflate);
         CRC32 crc = new CRC32();
         crc.update(data);
         int size = 18;
@@ -347,13 +355,27 @@ public class SessionHandler {
     }
 
     private static byte[] deflate(byte[] data, int from, int length, int level, boolean last) {
-        if (length > GZIP_SAMPLE && deflate(data, from + (length - GZIP_SAMPLE) / 2, GZIP_SAMPLE, 1, false).length > GZIP_SAMPLE * 0.9)
-            level = Deflater.NO_COMPRESSION;
-        try (Deflater deflater = new Deflater(level, true)) {
+        Deflater pooled = DEFLATERS.poll();
+        Deflater deflater = pooled == null ? new Deflater(level, true) : pooled;
+        try {
+            if (length > GZIP_SAMPLE && deflate(deflater, data, from + (length - GZIP_SAMPLE) / 2, GZIP_SAMPLE, 1, false).length > GZIP_SAMPLE * 0.9)
+                level = Deflater.NO_COMPRESSION;
+            return deflate(deflater, data, from, length, level, last);
+        } finally {
+            if (!DEFLATERS.offer(deflater))
+                deflater.end();
+        }
+    }
+
+    private static byte[] deflate(Deflater deflater, byte[] data, int from, int length, int level, boolean last) {
+        try {
+            byte[] out = new byte[length + length / 16 + 64];
+            // the first call after a change of level only changes it, and may take no input
+            deflater.setLevel(level);
+            deflater.deflate(out, 0, out.length, Deflater.NO_FLUSH);
             deflater.setInput(data, from, length);
             if (last)
                 deflater.finish();
-            byte[] out = new byte[length + length / 16 + 64];
             int size = 0;
             // a call that leaves room in the buffer has written everything, the flush included
             while (true) {
@@ -362,6 +384,8 @@ public class SessionHandler {
                     return Arrays.copyOf(out, size);
                 out = Arrays.copyOf(out, out.length * 2);
             }
+        } finally {
+            deflater.reset();
         }
     }
 

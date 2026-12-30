@@ -103,6 +103,21 @@ public class GzipFrameTest {
     }
 
     @Test
+    public void gzipDoesNotDependOnWhatWasCompressedBefore() throws IOException {
+        byte[] noise = new byte[256 * 1024 * 2 + 5];
+        new Random(1).nextBytes(noise);
+        byte[] text = "CC(=O)Nc1ccc(O)cc1".repeat(40_000).getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[][] first = {SessionHandler.gzip(text, 1), SessionHandler.gzip(text, 9), SessionHandler.gzip(noise, 1)};
+        for (int i = 0; i < 20; i++) {
+            Assertions.assertArrayEquals(first[0], SessionHandler.gzip(text, 1));
+            Assertions.assertArrayEquals(first[2], SessionHandler.gzip(noise, 1));
+            Assertions.assertArrayEquals(first[1], SessionHandler.gzip(text, 9));
+        }
+        Assertions.assertArrayEquals(text, gunzip(first[0]));
+        Assertions.assertArrayEquals(noise, gunzip(first[2]));
+    }
+
+    @Test
     public void gzipLevelDefaultsToOneAndClampsToOneToNine() {
         Assertions.assertEquals(1, QueryManager.gzipLevel(options("{}")));
         Assertions.assertEquals(6, QueryManager.gzipLevel(options("{\"gzipLevel\":6}")));
