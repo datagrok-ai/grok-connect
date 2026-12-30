@@ -268,8 +268,9 @@ public class StringColumn extends AbstractColumn<String> {
         return textLength() * 2 + (decoded ? (long) catIndexes.length * 4 : (long) data.length * 16);
     }
 
-    /// Characters (bytes, where they came as bytes) of the values, of the categories once decoded.
-    long textLength() {
+    /// Of the categories once decoded.
+    @Override
+    public long textLength() {
         long size = 0;
         if (decoded) {
             for (String s : categories)

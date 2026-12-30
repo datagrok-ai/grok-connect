@@ -226,12 +226,9 @@ public class BufferAccessor {
             buf.writeColumn(dataFrame.getColumn(n));
             encoded[n] = buf.toUint8List();
         };
-        long text = 0;
-        for (Column<?> column : dataFrame.getColumns())
-            if (column instanceof StringColumn strings)
-                text += strings.textLength();
         // few values can be much text
-        if (dataFrame.rowCount != null && ((long) dataFrame.rowCount * offsets.length >= PARALLEL_VALUES || text >= PARALLEL_TEXT))
+        if (dataFrame.rowCount != null && ((long) dataFrame.rowCount * offsets.length >= PARALLEL_VALUES
+                || dataFrame.getColumns().stream().mapToLong(Column::textLength).sum() >= PARALLEL_TEXT))
             EncodePool.forEach(offsets.length, encode);
         else
             IntStream.range(0, offsets.length).forEach(encode);

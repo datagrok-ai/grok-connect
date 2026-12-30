@@ -39,13 +39,24 @@ final class UnparsedColumn<T> implements Column<T> {
     public long memoryInBytes() {
         if (rows == null)
             return column.memoryInBytes();
+        long bytes = receivedBytes();
+        return column instanceof StringColumn ? bytes * 2 + rows.size() * 16L : Math.max(bytes, column.memoryInBytes());
+    }
+
+    @Override
+    public long textLength() {
+        return rows == null || !(column instanceof StringColumn) ? column.textLength() : receivedBytes();
+    }
+
+    /// Estimated from up to 1000 rows or so.
+    private long receivedBytes() {
         long bytes = 0;
         int step = 1 + rows.size() / 1000;
         for (int i = 0; i < rows.size(); i += step) {
             byte[] value = rows.get(i).get(index);
             bytes += value == null ? 0 : value.length;
         }
-        return column instanceof StringColumn ? bytes * step * 2 + rows.size() * 16L : Math.max(bytes * step, column.memoryInBytes());
+        return bytes * step;
     }
 
     @Override public int getLength() { return rows == null ? column.getLength() : rows.size(); }

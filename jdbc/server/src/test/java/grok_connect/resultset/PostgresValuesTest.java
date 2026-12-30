@@ -9,14 +9,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.postgresql.core.Tuple;
 import org.postgresql.jdbc.TimestampUtils;
+import serialization.BufferAccessor;
 import serialization.Column;
+import serialization.DataFrame;
 import serialization.DateTimeColumn;
 import serialization.FloatColumn;
 import serialization.IntColumn;
+import serialization.StringColumn;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Random;
@@ -111,6 +115,29 @@ class PostgresValuesTest {
         byte[] value = "1".repeat(10_000).getBytes(StandardCharsets.US_ASCII);
         Column<?> column = new UnparsedColumn<>(new FloatColumn("a"), PostgresValues.of("numeric", false), Collections.nCopies(5000, new Tuple(new byte[][]{value})), 0);
         Assertions.assertTrue(column.memoryInBytes() >= 50_000_000);
+    }
+
+    /// A few rows of long text take their turn on the pool, not the thread of their query.
+    @Test
+    void longTextOfFewRowsIsEncodedOnThePool() {
+        List<String> threads = Collections.synchronizedList(new ArrayList<>());
+        StringColumn text = new StringColumn("a") {
+            @Override
+            public void encode(BufferAccessor buf) {
+                threads.add(Thread.currentThread().getName());
+                super.encode(buf);
+            }
+        };
+        for (int length : new int[]{20_000, 10}) {
+            byte[] value = "a".repeat(length).getBytes(StandardCharsets.US_ASCII);
+            DataFrame table = new DataFrame();
+            text.empty();
+            table.addColumn(new UnparsedColumn<>(text, PostgresValues.STRING, Collections.nCopies(100, new Tuple(new byte[][]{value})), 0));
+            new BufferAccessor().writeDataFrame(table);
+        }
+        Assertions.assertEquals(2, threads.size());
+        Assertions.assertTrue(threads.get(0).startsWith("encode-"), threads.get(0));
+        Assertions.assertEquals(Thread.currentThread().getName(), threads.get(1));
     }
 
     /// As [QueryManager.dryRun] asks a manager that has read nothing.
