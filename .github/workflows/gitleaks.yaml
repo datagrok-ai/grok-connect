@@ -1,0 +1,52 @@
+name: "Secret scan (gitleaks)"
+
+# Server-side secret scan, alongside GitHub's secret scanning and push protection
+# (on since 2026-12-30). Scans the working TREE (`gitleaks dir`, not history)
+# with gitleaks' default ruleset; the tree and history were clean on 2026-12-30.
+# A reviewed false positive goes in .gitleaksignore (file:rule:line), and a
+# path class that cannot hold secrets in .gitleaks.toml (see datagrok-ai/public).
+#
+# Runs the gitleaks CLI image directly rather than gitleaks/gitleaks-action:
+# the action requires a paid GITLEAKS_LICENSE for org-owned repos (public or
+# not) and fails closed without one. The CLI is free. Same image and version
+# pin as datagrok-ai/public's gitleaks workflow.
+
+on:
+  push:
+    branches-ignore:
+      - 'dependabot/**'
+  pull_request:
+    branches-ignore:
+      - 'dependabot/**'
+  workflow_dispatch: { }
+
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    name: gitleaks
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Scanned as `dir .` from the mount root, not `dir /scan`: gitleaks derives
+      # fingerprints from the path it is given, so a relative scan keeps them
+      # repo-relative. That makes .gitleaksignore entries match here and under a
+      # plain local `gitleaks dir .`, instead of being pinned to the mount point.
+      # gitleaks auto-loads .gitleaks.toml and .gitleaksignore from the scan root.
+      - name: Scan for secrets
+        run: |
+          docker run --rm -w /scan -v "${GITHUB_WORKSPACE}:/scan:ro" -v "${RUNNER_TEMP}:/out" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            dir . --redact --no-banner \
+            --report-format sarif --report-path /out/gitleaks-report.sarif --exit-code 1
+
+      - name: Archive report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitleaks-report
+          path: ${{ runner.temp }}/gitleaks-report.sarif
+          if-no-files-found: ignore
