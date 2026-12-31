@@ -12,6 +12,12 @@ public interface Column<T> extends Taggable {
     T get(int idx);
     void set(int index, T value);
     long memoryInBytes();
+
+    /// Characters (bytes, where they came as bytes) of a string column's values; 0 for the other types.
+    default long textLength() {
+        return 0;
+    }
+
     boolean isNone(int idx);
     void empty();
     Object toArray();
